@@ -50,6 +50,18 @@ def load_mapping(company, name, as_of):
     return mapping, policy
 
 
+def til_item_codes(destination, item_code=None):
+    """TIL membership comes only from explicit positive destination Item Reorder rows."""
+    filters = dict(parenttype="Item", parentfield="reorder_levels", warehouse=destination,
+                   warehouse_reorder_level=[">", 0])
+    if item_code:
+        filters["parent"] = item_code
+    return {r.parent for r in frappe.get_all("Item Reorder", filters=filters,
+            fields=["parent", "warehouse", "warehouse_reorder_level"])
+            if r.warehouse == destination and number(r.warehouse_reorder_level or 0) > 0
+            and (not item_code or r.parent == item_code)}
+
+
 def preview_rows(company, warehouse=None, item_group=None, item_code=None, as_of=None,
                  period_method=None, rolling_days=None, mapping=None):
     """Legacy warehouse argument is accepted only as an additional scope check.
@@ -65,10 +77,9 @@ def preview_rows(company, warehouse=None, item_group=None, item_code=None, as_of
         frappe.throw("Future calculation dates are not supported")
     config, base_policy = load_mapping(company,mapping,as_of)
     warehouses = mapping_warehouses(config)
-    quarterly = period_method == "Previous Quarter"
-    if quarterly:
-        from qcmc_logic.dynamic_reorder_fg_quarter import validate_plant
-        validate_plant(config, base_policy)
+    if period_method == "Previous Quarter":
+        frappe.throw("Quarterly FG calculations are retired; use Complete Calendar Months")
+    quarterly = False
     if warehouse and warehouse not in warehouses:
         frappe.throw("Warehouse is outside the selected mapping")
     if not active_on(config,as_of) or not base_policy.enabled:
@@ -80,9 +91,18 @@ def preview_rows(company, warehouse=None, item_group=None, item_code=None, as_of
     filters = dict(disabled=0,is_stock_item=1,has_variants=0,
         custom_inventory_group=base_policy.inventory_category,custom_inventory_type_=base_policy.inventory_type)
     if item_group: filters["item_group"] = item_group
-    if item_code: filters["name"] = item_code
+    til_codes = None
+    if base_policy.inventory_category == "FG":
+        til_codes = til_item_codes(config.replenishment_warehouse, item_code)
+        if not til_codes:
+            return []
+        filters["name"] = ["in", sorted(til_codes)]
+    elif item_code:
+        filters["name"] = item_code
     items = frappe.get_all("Item",filters=filters,fields=["name","item_name","item_group","stock_uom",
         "end_of_life","creation","custom_inventory_type_","custom_inventory_group"],order_by="name")
+    if til_codes is not None:
+        items = [item for item in items if item.name in til_codes]
     overrides = frappe.get_all("Item Reorder Override",filters={"mapping":mapping,"enabled":1},fields=["*"])
     by_override = {}
     for override in overrides:
@@ -147,10 +167,32 @@ def preview_rows(company, warehouse=None, item_group=None, item_code=None, as_of
             row = owned[0] if owned else frappe._dict(name=None,warehouse_reorder_level=0,warehouse_reorder_qty=0)
             if owned and (not row.get("custom_managed_reorder") or row.warehouse!=config.replenishment_warehouse or row.get("warehouse_group") not in (None,"",config.replenishment_warehouse)):
                 raise ValueError("Managed Item Reorder configuration requires review")
-            common.update(policy=policy.name,reorder_row=row.name,new_reorder_row=not owned,
-                requires_initial_approval=bool(owned and not row.get("custom_reorder_history")),
+            adopt_existing = False
+            if til_codes is not None:
+                # Existing positive destination ROL is required even if the row is
+                # not yet managed. Never infer ownership from FG classification.
+                destination_rows = [r for r in existing.get(item.name,[])
+                                    if r.warehouse == config.replenishment_warehouse]
+                if len(destination_rows) != 1:
+                    raise ValueError("Exactly one destination Item Reorder row required for TIL")
+                target = destination_rows[0]
+                if number(target.warehouse_reorder_level or 0) <= 0:
+                    continue
+                if not owned:
+                    if (target.get("custom_managed_reorder") or target.get("custom_reorder_mapping")
+                            or target.get("custom_reorder_history") or target.get("custom_reorder_excluded_mapping")
+                            or target.get("warehouse_group") not in (None,"",config.replenishment_warehouse)):
+                        raise ValueError("Existing TIL row ownership requires review")
+                    row = target
+                    adopt_existing = True
+                elif row.name != target.name:
+                    raise ValueError("Managed TIL row differs from destination row")
+            if adopt_existing:
+                common["adopt_existing_row"] = True
+            common.update(policy=policy.name,reorder_row=row.name,new_reorder_row=not (owned or adopt_existing),
+                requires_initial_approval=bool(adopt_existing or (owned and not row.get("custom_reorder_history"))),
                 previous_level=row.warehouse_reorder_level or 0,previous_qty=row.warehouse_reorder_qty or 0,
-                legacy_reorder_rows=[r.name for r in existing.get(item.name,[]) if r not in owned and
+                legacy_reorder_rows=[r.name for r in existing.get(item.name,[]) if r.name!=row.name and
                     reorder_row_overlaps(r, warehouses, scope)
                     and not reviewed_preserved_row(r, row if owned else None, mapping, warehouses)],
                 actual_qty=stock.get(item.name,{}).get("actual_qty",Decimal(0)),

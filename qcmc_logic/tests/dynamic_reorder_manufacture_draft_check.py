@@ -1,4 +1,4 @@
-"""Local-only real draft insertion with simulated shortage and no commits.
+"""Local-only real submitted request insertion with simulated shortage and no commits.
 
 This checks document insertion, not eligibility: the existing open request is
 omitted only from the in-process test fixture. No existing request is modified.
@@ -55,31 +55,31 @@ def run():
         fixture = (h,item,policy,request_type,simulated_projected,simulated_qty,[])
         with ExitStack() as stack:
             stack.enter_context(patch.object(frappe.db,"commit",side_effect=forbid))
-            stack.enter_context(patch.object(Document,"submit",side_effect=forbid))
             stack.enter_context(patch.object(frappe,"enqueue",return_value=None))
             stack.enter_context(patch.object(frappe,"sendmail",return_value=None))
             stack.enter_context(patch.object(frappe,"publish_realtime",return_value=None))
             with patch.object(engine,"approved_state",return_value=fixture):
                 result = engine.create_draft(HISTORY)
-            assert result["status"] == "Draft Created", result
+            assert result["status"] == "Open Created", result
             draft_name = result["name"]
             mr = frappe.get_doc("Material Request",draft_name)
-            assert mr.docstatus == 0 and mr.material_request_type == "Manufacture"
+            assert mr.docstatus == 1 and mr.material_request_type == "Manufacture"
             assert mr.company == h.company and len(mr.items) == 1
             assert mr.custom_replenishment_mapping == h.mapping
             assert mr.custom_replenishment_history == HISTORY
             line = mr.items[0]
             assert line.item_code == ITEM and line.warehouse == h.warehouse
             assert number(line.stock_qty) == simulated_qty, (line.stock_qty,simulated_qty)
-            assert bin_snapshot() == original_bins
+            before_physical={r.name:r.actual_qty for r in original_bins}
+            assert all(r.actual_qty==before_physical.get(r.name,0) for r in bin_snapshot())
             assert request_snapshot() == original_request
-            results.append("PASS: actual Manufacture draft inserted: " + draft_name)
+            results.append("PASS: actual Manufacture request submitted: " + draft_name)
             results.append("PASS: correct item, destination, history and quantity " + str(simulated_qty))
-            results.append("PASS: draft not submitted; stock and existing request unchanged")
-            # Restore the real eligibility path. The new uncommitted draft must be visible.
+            results.append("PASS: request submitted; physical stock and existing request unchanged")
+            # Restore the real eligibility path. The new uncommitted request must be visible.
             current = engine.approved_state(HISTORY,read_only=True)
             assert draft_name in current[-1] and EXISTING in current[-1], current[-1]
-            results.append("PASS: real open-request lookup detects the new draft")
+            results.append("PASS: real open-request lookup detects the new submitted request")
     finally:
         frappe.db.rollback()
         frappe.clear_document_cache("Reorder Calculation History",HISTORY)

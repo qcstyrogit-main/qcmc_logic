@@ -42,7 +42,7 @@ def approved_result(row, state, enabled):
         result["transfer_source_warehouse"] = source
     result.update(request_type=request_type,manufacturing_readiness=readiness,default_bom=bom)
     if requests:
-        status, action = "Open Material Request", "Review existing requests before ordering more."
+        status, action = "Open Material Request", "Older eligible generated requests may be replaced on the next generation run. Manual requests, same-day requests and active downstream work are protected."
         if readiness == "BOM Required":
             action += " " + reason
     elif not qty:
@@ -61,7 +61,7 @@ def approved_result(row, state, enabled):
 
 def monitor_rows(company, mapping, item_code=None):
     from qcmc_logic.dynamic_reorder_replenishment import approved_state, manual_enabled
-    from qcmc_logic.dynamic_reorder_service import load_mapping
+    from qcmc_logic.dynamic_reorder_service import load_mapping, til_item_codes
     from qcmc_logic.dynamic_reorder_clock import business_date
     from qcmc_logic.dynamic_reorder_policy import active_on, mapping_warehouses, production_mode
     if frappe.session.user != "Administrator":
@@ -72,9 +72,17 @@ def monitor_rows(company, mapping, item_code=None):
     warehouses = mapping_warehouses(config)
     filters = dict(disabled=0,is_stock_item=1,has_variants=0,
         custom_inventory_group=policy.inventory_category,custom_inventory_type_=policy.inventory_type)
-    if item_code:
+    til_codes = None
+    if policy.inventory_category == "FG":
+        til_codes = til_item_codes(config.replenishment_warehouse, item_code)
+        if not til_codes:
+            return []
+        filters["name"] = ["in", sorted(til_codes)]
+    elif item_code:
         filters["name"] = item_code
     items = frappe.get_all("Item",filters=filters,fields=["name","item_name","stock_uom"],order_by="name")
+    if til_codes is not None:
+        items = [item for item in items if item.name in til_codes]
     enabled = manual_enabled()
     output = []
     for offset in range(0,len(items),500):
@@ -100,7 +108,7 @@ def monitor_rows(company, mapping, item_code=None):
             if row["production_mode"] != "Make to Stock":
                 row.update(monitor_status="Make to Order",monitor_reason="Replenish against actual orders, not stock thresholds.")
             elif not records:
-                row.update(monitor_status="Needs Approval",monitor_reason="Calculate recommendations and approve valid reorder values first.")
+                row.update(monitor_status="Needs Approval",monitor_reason="Approve the existing positive TIL row before replenishment.")
             elif len(records)!=1 or not records[0].custom_managed_reorder or not records[0].custom_reorder_history:
                 row.update(monitor_status="Review Required",monitor_reason="Review managed Item Reorder ownership.")
             else:
@@ -122,6 +130,7 @@ def execute(filters=None):
         ("item_code","Item","Link","Item",160),
         ("mapping","Reorder Policy Mapping","Link","Reorder Policy Mapping",180),
         ("warehouse","Replenishment Warehouse","Link","Warehouse",200),
+        ("transfer_source_warehouse","SRF Source Warehouse","Link","Warehouse",200),
         ("monitor_status","Monitoring Status","Data",None,210),
         ("production_mode","Production Mode","Data",None,140),
         ("request_type","Request Type","Data",None,130),

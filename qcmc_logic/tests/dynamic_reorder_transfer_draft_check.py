@@ -1,6 +1,6 @@
-"""Local-only real transfer draft, source checks and rollback.
+"""Local-only real submitted transfer request, source checks and rollback.
 Temporary warehouse, policy, mapping and approved history are test fixtures.
-No stock ledger entry, existing MR changes, submission or commit.
+No stock ledger entry, existing MR changes or commit.
 Run in a fresh console with local users/workers not editing these records.
 """
 from contextlib import ExitStack
@@ -16,7 +16,7 @@ from qcmc_logic import dynamic_reorder_audit as audit
 
 ITEM = "EIB1048"
 COMPANY = "Multiplast Corporation"
-SOURCE = "FG - MC1"
+SOURCE = "FG - MC1"  # temporary test Developer is MC
 PARENT = "Bacolod"
 
 
@@ -53,7 +53,6 @@ def run():
     try:
         with ExitStack() as stack:
             stack.enter_context(patch.object(frappe.db,"commit",side_effect=forbid))
-            stack.enter_context(patch.object(Document,"submit",side_effect=forbid))
             stack.enter_context(patch.object(frappe,"enqueue",return_value=None))
             stack.enter_context(patch.object(frappe,"sendmail",return_value=None))
             stack.enter_context(patch.object(frappe,"publish_realtime",return_value=None))
@@ -79,6 +78,7 @@ def run():
             assert transfer.validate_transfer_source(COMPANY,SOURCE,wh.name,[wh.name]) == SOURCE
             result_lines.append("PASS: real temporary provincial leaf, policy and mapping validated")
             item = frappe.get_doc("Item",ITEM,for_update=True)
+            item.custom_developer = COMPANY  # temporary fixture; restored by transaction rollback
             row = item.append("reorder_levels",dict(warehouse=wh.name,warehouse_group=wh.name,
                 material_request_type="Transfer",warehouse_reorder_level=1000000,
                 warehouse_reorder_qty=1000000,custom_managed_reorder=1,custom_reorder_mapping=mapping.name))
@@ -104,24 +104,25 @@ def run():
             frappe.clear_document_cache("Item",ITEM)
             frappe.clear_document_cache("Reorder Calculation History",history)
             result = engine.create_draft(history)
-            assert result["status"] == "Draft Created", result
+            assert result["status"] == "Open Created", result
             names.append(("Material Request",result["name"]))
             mr = frappe.get_doc("Material Request",result["name"])
-            assert mr.docstatus == 0 and mr.material_request_type == "Material Transfer"
+            assert mr.docstatus == 1 and mr.material_request_type == "Material Transfer"
             assert mr.company == COMPANY and mr.set_from_warehouse == SOURCE and mr.set_warehouse == wh.name
             assert mr.custom_replenishment_mapping == mapping.name and mr.custom_replenishment_history == history
             assert len(mr.items)==1
             line=mr.items[0]
             assert line.item_code==ITEM and line.from_warehouse==SOURCE and line.warehouse==wh.name
             assert number(line.stock_qty)==1
-            result_lines.append("PASS: actual Material Transfer draft inserted: "+mr.name)
+            result_lines.append("PASS: actual Material Transfer request submitted: "+mr.name)
             result_lines.append("PASS: correct source, destination, quantity and audit links")
             duplicate = engine.create_draft(history)
             assert duplicate["status"]=="Open Material Request" and mr.name in duplicate["requests"], duplicate
             result_lines.append("PASS: second execution blocked by actual open draft")
-            assert bins()==before_bins
+            physical = {r.name:r.actual_qty for r in before_bins}
+            assert all(r.actual_qty==physical.get(r.name,0) for r in bins())
             assert [r for r in requests() if r.name!=mr.name]==before_requests
-            result_lines.append("PASS: physical/projected stock and existing requests unchanged")
+            result_lines.append("PASS: physical stock and existing requests unchanged; projected stock updated by submission")
     finally:
         frappe.db.rollback()
         frappe.clear_document_cache("Item",ITEM)

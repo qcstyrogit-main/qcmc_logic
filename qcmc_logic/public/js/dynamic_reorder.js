@@ -1,11 +1,11 @@
-// Reorder Management V2: explicit manual approvals and draft-only replenishment.
+// Reorder Management: approved replenishment, submitted open requests and guarded replacement.
 function qcmc_run_replenishment(frm, mapping) {
     if (frm.is_dirty()) {
         frappe.msgprint(__("Save your changes before running replenishment."));
         return;
     }
     const scope = mapping ? __("this mapping") : __("all enabled mappings");
-    frappe.confirm(__("Check {0} now and create draft Material Requests for eligible approved items? This does not submit requests.",[scope]), async () => {
+    frappe.confirm(__("Check {0} now and submit open Material Requests for eligible approved items? Older eligible requests will be closed only after replacement succeeds.",[scope]), async () => {
         const response = await frappe.call({
             method:"qcmc_logic.dynamic_reorder_replenishment.run_now",
             type:"POST",args:mapping ? {mapping} : {},
@@ -54,7 +54,7 @@ async function qcmc_reorder_overview(frm) {
         for (const [label,value,route] of [
             [__("Approved item / mapping pairs"),d.managed,["List","Reorder Calculation History",{status:"Approved"}]],
             [__("Batch items awaiting review"),d.pending,["List","Reorder Calculation Batch",{status:"Pending Review"}]],
-            [__("Draft replenishment requests"),d.drafts,["List","Material Request",{docstatus:0,custom_replenishment_mapping:["is","set"]}]],
+            [__("Open replenishment requests"),d.open_requests,["List","Material Request",{docstatus:1,status:["in",["Pending","Submitted","Partially Received","Partially Ordered"]],custom_replenishment_mapping:["is","set"]}]],
             [__("Active warehouse mappings"),d.active_mappings,["List","Reorder Policy Mapping",{enabled:1}]]
         ]) {
             const card=$("<div>").addClass("col-sm-6 col-lg-3 mb-3").appendTo(cards);
@@ -65,7 +65,7 @@ async function qcmc_reorder_overview(frm) {
         $("<p>").addClass("text-muted small").text(__("Counts are saved configuration and records, not a live stock shortage count. Open Replenishment Monitoring to see current stock.")).appendTo(root);
         const status=$("<div>").addClass("border rounded p-3 mb-3").appendTo(root);
         $("<strong>").text(__("Replenishment status")).appendTo(status);
-        $("<p>").addClass("mb-1").text(d.automatic_ready?__("Automatic draft generation configured; scheduler runs every 15 minutes."):d.manual_ready?__("Manual draft generation available. Automatic generation is not configured."):__("Request generation blocked by current settings.")).appendTo(status);
+        $("<p>").addClass("mb-1").text(d.automatic_ready?__("Automatic open request generation configured; provincial SRF follows its regional schedule."):d.manual_ready?__("Manual open request generation available. Automatic generation is not configured."):__("Request generation blocked by current settings.")).appendTo(status);
         $("<p>").addClass("mb-1").text(__("Native automatic reorder: {0}",[d.native_enabled?__("Enabled — custom requests blocked"):__("Disabled")])).appendTo(status);
         $("<p>").addClass("mb-1").text(__("Last execution: {0}",[d.last_execution?d.last_execution.status+" / "+frappe.datetime.str_to_user(d.last_execution.started_at):__("Not recorded")])).appendTo(status);
         $("<small>").addClass("text-muted").text(__("Configured status is not a scheduler heartbeat.")).appendTo(status);
@@ -103,7 +103,7 @@ frappe.ui.form.on("Reorder Settings", {
                         get_query:()=>({filters:{company:d.get_value("company"),enabled:1}})},
                     {fieldname:"item_code",fieldtype:"Link",options:"Item",label:__("Item (optional)")},
                     {fieldname:"as_of",fieldtype:"Date",label:__("Calculation Date"),default:frappe.datetime.get_today()},
-                    {fieldname:"period_method",fieldtype:"Select",label:__("Demand Period Method"),options:"\nComplete Calendar Months\nRolling Days\nMonth-to-Date Inclusive" + String.fromCharCode(10) + "Previous Quarter",
+                    {fieldname:"period_method",fieldtype:"Select",label:__("Demand Period Method"),options:"\nComplete Calendar Months\nRolling Days\nMonth-to-Date Inclusive",
                         description:__("Leave blank to use the policy demand period.")},
                     {fieldname:"rolling_days",fieldtype:"Int",label:__("Rolling Days"),default:90,depends_on:"eval:doc.period_method=='Rolling Days'"}
                 ],
@@ -166,7 +166,7 @@ frappe.ui.form.on("Reorder Calculation History", {
     refresh(frm) {
         if (frm.doc.mapping) {
             const messages = {
-                "Approved": __("Next step: monitor current projected stock or create a draft Material Request when replenishment is needed."),
+                "Approved": __("Next step: monitor stock or generate an open Material Request when replenishment is needed."),
                 "Pending Approval": __("Next step: review recommended ROL and ROQ, then use Approval Readiness and Approve & Apply."),
                 "Preview": __("Next step: review the recommendation and approve it to update Item Reorder."),
                 "New Reorder Configuration": __("Next step: review the recommendation before creating a managed Item Reorder row."),
@@ -212,18 +212,18 @@ frappe.ui.form.on("Reorder Calculation History", {
             });
         }
         if (frappe.session.user === "Administrator" && frm.doc.mapping && frm.doc.status === "Approved") {
-            frm.add_custom_button(__("Create Draft Material Request"), () => {
-                frappe.confirm(__("Check current combined projected stock and outstanding requests? A draft will be created only if replenishment is required."), async () => {
+            frm.add_custom_button(__("Create Open Material Request"), () => {
+                frappe.confirm(__("Check current stock and outstanding requests? An open replacement will be submitted only when replenishment is required."), async () => {
                     const response = await frappe.call({
                         method:"qcmc_logic.dynamic_reorder_replenishment.create_draft",
                         type:"POST",args:{name:frm.doc.name},freeze:true
                     });
                     const result=response.message || {};
-                    if (result.status==="Draft Created") {
+                    if (result.status==="Open Created") {
                         frappe.set_route("Form","Material Request",result.name);
                     } else if (result.status==="Open Material Request") {
                         const content=$("<div>");
-                        $("<p>").text(__("Existing Material Requests already cover this replenishment scope.")).appendTo(content);
+                        $("<p>").text(__("Existing Material Requests cannot yet be replaced (same-day, manual, draft, or active downstream work).")).appendTo(content);
                         for (const name of result.requests || []) $("<p>").text(name).appendTo(content);
                         frappe.msgprint({title:__("Duplicate prevented"),message:content.html()});
                     } else {

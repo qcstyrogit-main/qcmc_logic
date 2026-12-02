@@ -44,6 +44,32 @@ class TestTransferReadiness(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.check()
 
+    def test_developer_routing_ignores_request_company_and_mapping_source(self):
+        with patch.object(frappe,"db",MagicMock()) as db, patch.object(frappe,"get_meta") as meta, patch.object(t,"_can_serve_material_requests",return_value=True):
+            meta.return_value.has_field.return_value=True
+            for developer, source in t.DEVELOPER_SOURCES.items():
+                db.get_value.side_effect=[developer,self.row(1,company="Multiplast Corporation"),self.row(company=developer)]
+                self.assertEqual(t.resolve_provincial_source("Multiplast Corporation","I","Province",["Province"],read_only=False),source)
+                self.assertEqual(db.get_value.call_args.args[:2],("Warehouse",source))
+                self.assertTrue(db.get_value.call_args.kwargs["for_update"])
+
+    def test_unknown_developer_fails_closed(self):
+        with patch.object(frappe,"throw",side_effect=lambda msg: (_ for _ in ()).throw(ValueError(msg))),patch.object(frappe,"get_meta") as meta,patch.object(frappe,"db",MagicMock()) as db:
+            meta.return_value.has_field.return_value=True
+            for developer in (None,"","Other"):
+                db.get_value.return_value=developer
+                with self.assertRaisesRegex(ValueError,"recognized Developer"):
+                    t.resolve_provincial_source("Multiplast Corporation","I","Province",["Province"])
+
+    def test_developer_source_must_match_company_and_be_serving(self):
+        with patch.object(frappe,"throw",side_effect=ValueError),patch.object(frappe,"get_meta") as meta,patch.object(frappe,"db",MagicMock()) as db,patch.object(t,"_can_serve_material_requests",return_value=False):
+            meta.return_value.has_field.return_value=True
+            qc="QC Styropackaging Corporation"
+            for source in (self.row(company="Other"), self.row(company=qc,disabled=1),self.row(1,company=qc),self.row(company=qc)):
+                db.get_value.side_effect=[qc,self.row(1,company="Multiplast Corporation"),source]
+                with self.assertRaises(ValueError):
+                    t.resolve_provincial_source("Multiplast Corporation","I","Province",["Province"])
+
     def test_available_quantity_excludes_incoming_and_outgoing_commitments(self):
         row = dict(actual_qty=100, projected_qty=150, reserved_qty=20,
                    reserved_qty_for_production=5, reserved_qty_for_sub_contract=5,
@@ -57,10 +83,13 @@ class TestTransferReadiness(unittest.TestCase):
     def test_readiness_uses_current_locks_and_blocks_shortage(self):
         history = frappe._dict(company="Co",warehouse="B",
             details='{"transfer_source_warehouse":"A","warehouses":["B"]}')
-        with patch.object(t,"validate_transfer_source",return_value="A"), patch.object(frappe,"db",MagicMock()) as db:
+        with patch.object(t,"resolve_provincial_source",return_value="A"), patch.object(frappe,"db",MagicMock()) as db:
             db.sql.side_effect=[[dict(actual_qty=100,projected_qty=100)],[dict(stock_qty=20)]]
             self.assertEqual(t.transfer_readiness(history,"I",81,read_only=False)[0],"Insufficient Source Stock")
             self.assertTrue(all("FOR UPDATE" in c.args[0] for c in db.sql.call_args_list))
+            sql, params = db.sql.call_args.args
+            self.assertNotIn("mr.company=",sql)
+            self.assertEqual(params,("I","A"))
             db.sql.side_effect=[[dict(actual_qty=100,projected_qty=100)],[dict(stock_qty=20)]]
             self.assertEqual(t.transfer_readiness(history,"I",80),("Ready","","A"))
             db.commit.assert_not_called()

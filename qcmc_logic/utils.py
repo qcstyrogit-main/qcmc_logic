@@ -1163,7 +1163,7 @@ def get_material_request_transfer_items(material_request):
     mr = frappe.db.get_value(
         "Material Request",
         material_request,
-        ["docstatus", "material_request_type"],
+        ["docstatus", "material_request_type", "status", "custom_replenishment_history"],
         as_dict=True,
     )
     if not mr:
@@ -1173,6 +1173,8 @@ def get_material_request_transfer_items(material_request):
     if mr.material_request_type != "Material Transfer":
         frappe.throw(f"Material Request {material_request} must be a Material Transfer request.")
 
+    if mr.get("custom_replenishment_history") and mr.get("status")=="Stopped":
+        frappe.throw(f"Reorder Management Material Request {material_request} is closed.")
     item_fields = ["name", "item_code", "item_name", "stock_uom", "qty", "warehouse"]
     if _has_field("Material Request Item", "from_warehouse"):
         item_fields.append("from_warehouse")
@@ -1330,13 +1332,15 @@ def get_possible_material_transfer_requests(transfer_type=None, source_warehouse
     requests = frappe.get_all(
         "Material Request",
         filters=filters,
-        fields=["name", "transaction_date", "company", "set_from_warehouse", "set_warehouse"],
+        fields=["name", "transaction_date", "company", "set_from_warehouse", "set_warehouse", "status", "custom_replenishment_history"],
         order_by="transaction_date desc, modified desc",
         limit_page_length=100,
     )
 
     possible = []
     for mr in requests:
+        if mr.get("custom_replenishment_history") and mr.get("status")=="Stopped":
+            continue
         source, target = _get_material_request_warehouses(mr.name)
         if source != source_warehouse:
             continue

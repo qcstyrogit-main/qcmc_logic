@@ -96,7 +96,7 @@ def validate_application(h, item):
     for field in ("company","mapping","warehouse","item_code","policy","override","warehouses",
                   "production_mode","material_request_type","reorder_row","legacy_reorder_rows","transfer_source_warehouse",
                   "period_segments","demand_sources","policy_snapshot","monthly_demand","requires_initial_approval",
-                  "dispatch_breakdown","weekly_average","total_dispatch","unclassified_out"):
+                  "dispatch_breakdown","weekly_average","total_dispatch","unclassified_out","adopt_existing_row"):
         if key(snap.get(field)) != key(fresh.get(field)):
             frappe.throw("Calculation scope or inputs changed (" + field + "); generate a fresh preview")
     for field, saved in (("reorder_level",h.recommended_level),("reorder_qty",h.recommended_qty),
@@ -109,14 +109,21 @@ def validate_application(h, item):
         frappe.throw("Conflicting unmanaged reorder rows require explicit review")
     if number(h.recommended_level)<0 or number(h.recommended_qty)<0:
         frappe.throw("Invalid negative recommendation")
+    targets = [r for r in item.reorder_levels if r.warehouse == h.warehouse]
+    if len(targets)!=1 or not h.reorder_row or targets[0].name!=h.reorder_row:
+        frappe.throw("TIL requires an existing destination Item Reorder row; configure a positive ROL manually")
+    row = targets[0]
+    if number(row.warehouse_reorder_level or 0)<=0:
+        frappe.throw("TIL requires a positive existing Reorder Level")
+    if row.warehouse_group not in (None,"",h.warehouse):
+        frappe.throw("TIL warehouse group requires review")
     matches = [r for r in item.reorder_levels if r.get("custom_reorder_mapping")==h.mapping]
-    if len(matches)>1 or bool(matches) != bool(h.reorder_row):
+    if fresh.get("adopt_existing_row"):
+        if (matches or row.get("custom_managed_reorder") or row.get("custom_reorder_mapping")
+                or row.get("custom_reorder_history") or row.get("custom_reorder_excluded_mapping")):
+            frappe.throw("Existing TIL row ownership changed; generate a fresh preview")
+    elif (len(matches)!=1 or matches[0].name!=row.name or not row.custom_managed_reorder):
         frappe.throw("Managed reorder ownership changed; generate a fresh preview")
-    row = matches[0] if matches else None
-    if row and (row.name!=h.reorder_row or not row.custom_managed_reorder or row.warehouse!=h.warehouse or row.warehouse_group not in (None,"",h.warehouse)):
-        frappe.throw("Managed reorder row changed")
-    if not row and (not settings.allow_new_reorder_rows or not fresh["policy_snapshot"].get("allow_new_reorder_rows")):
-        frappe.throw("Allow New Reorder Rows must be enabled in Reorder Settings and the policy")
     request_type = fresh.get("material_request_type")
     if request_type == "Preserve":
         request_type = row.material_request_type if row else None
@@ -125,9 +132,9 @@ def validate_application(h, item):
     if request_type == "Transfer":
         if not row or fresh.get("material_request_type") != "Preserve":
             frappe.throw("Transfer requires an existing managed Transfer configuration and Preserve policy")
-        from qcmc_logic.dynamic_reorder_transfer import validate_transfer_source
-        validate_transfer_source(h.company, fresh.get("transfer_source_warehouse"),
-            h.warehouse, fresh.get("warehouses") or [])
+        from qcmc_logic.dynamic_reorder_transfer import validate_provincial_destination
+        # Approval validates the destination and quantities, not the final SRF source.
+        validate_provincial_destination(h.company, h.warehouse, read_only=False)
     if row and row.material_request_type != request_type:
         frappe.throw("Existing request type differs; review configuration before approval")
     return row, request_type
@@ -155,12 +162,14 @@ def apply_one(name, automatic=False):
     frappe.db.sql("SELECT name FROM `tabItem` WHERE name=%s FOR UPDATE", h.item_code)
     item = frappe.get_doc("Item",h.item_code,for_update=True)
     row, request_type = validate_application(h,item)
-    created = not row
-    if created:
-        row = item.append("reorder_levels",dict(warehouse=h.warehouse,material_request_type=request_type,
-                         custom_managed_reorder=1,custom_reorder_mapping=h.mapping))
+    created = False
     snapshot = frappe.parse_json(h.details)
     snapshot["previous_history"] = row.get("custom_reorder_history")
+    if snapshot.get("adopt_existing_row"):
+        # Explicit approval adopts a manually configured row in place.
+        snapshot["adopted_existing_row"] = True
+        row.custom_managed_reorder = 1
+        row.custom_reorder_mapping = h.mapping
     snapshot["applied_request_type"] = request_type
     row.warehouse_reorder_level=h.recommended_level
     row.warehouse_reorder_qty=h.recommended_qty
@@ -231,6 +240,9 @@ def rollback(name):
         row.warehouse_reorder_qty=h.previous_qty
         if h.mapping:
             row.custom_reorder_history=snapshot.get("previous_history")
+        if snapshot.get("adopted_existing_row"):
+            row.custom_managed_reorder=0
+            row.custom_reorder_mapping=None
     item.save()
     frappe.db.set_value(HISTORY,h.name,{"status":"Reverted","reason":"Reverted by "+frappe.session.user+" at "+str(now_datetime())})
     if batch_row:
