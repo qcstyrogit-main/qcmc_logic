@@ -32,6 +32,9 @@ def get_physical_quantities(warehouse):
     the same count baseline/after-count movements used by location reporting.
     """
     from frappe.utils import get_datetime
+    from qcmc_logic.physical_count_published_balance_v2 import enabled,overlay_capacity
+    if enabled():
+        lock_warehouses([warehouse])
     counts = _capacity_rows("""
         select pcr.*, coalesce(pcr.submitted_at, sr.modified) as counted_at
         from `tabQCMC Physical Count Result` pcr
@@ -89,7 +92,8 @@ def get_physical_quantities(warehouse):
         add(row.item_code, row.source_location, -flt(row.quantity), row.transferred_at)
     units = dict(frappe.get_all('Item', filters={'name': ['in', list({key[0] for key in quantities})]},
                                fields=['name', 'stock_uom'], as_list=True)) if quantities else {}
-    return {(item, location, units.get(item, '')): qty for (item, location), qty in quantities.items() if qty > 1e-9}
+    legacy={(item, location, units.get(item, '')): qty for (item, location), qty in quantities.items() if qty > 1e-9}
+    return overlay_capacity(warehouse,legacy)
 
 
 def get_reserved_quantities(warehouse, exclude_receipt=None, exclude_allocation=None, exclude_stock_entry=None):

@@ -101,7 +101,7 @@ def start(company,mapping,item_code=None,item_group=None,as_of=None,period_metho
     day=getdate(as_of or business_date())
     if day>business_date():
         frappe.throw("Future calculation dates are not supported")
-    if period_method not in (None,"","Complete Calendar Months","Rolling Days","Month-to-Date Inclusive"):
+    if period_method not in (None,"","Complete Calendar Months","Rolling Days","Month-to-Date Inclusive","Previous Quarter"):
         frappe.throw("Invalid demand period")
     days=cint(rolling_days) if period_method=="Rolling Days" else None
     if period_method=="Rolling Days" and not 1<=days<=1096:

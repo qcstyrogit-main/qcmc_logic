@@ -116,7 +116,11 @@ def process_month(settings,as_of):
     from qcmc_logic.dynamic_reorder_batch import create_batch,populate,BATCH
     counts=dict(status="Completed",recorded=0,duplicates=0,applied=0,review=0,failed=0,item_failed=0,batches=[])
     mappings=frappe.get_all("Reorder Policy Mapping",filters={"enabled":1},fields=["name","company"])
+    from qcmc_logic.dynamic_reorder_fg_quarter import enabled as fg_quarter_enabled
+    quarterly = fg_quarter_enabled()
     for mapping in mappings:
+        if quarterly and frappe.db.get_value("Reorder Policy Mapping",mapping.name,"custom_fg_quarterly"):
+            continue
         batch=key("mapping-schedule-v3",str(as_of),mapping.name)
         frappe.db.savepoint("dynamic_reorder_mapping")
         try:

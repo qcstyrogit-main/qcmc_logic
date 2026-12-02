@@ -52,7 +52,7 @@ class TestV2Integration(unittest.TestCase):
         day=date(2026,11,1)
         queued=frappe._dict(name="B",status="Queued")
         completed=frappe._dict(name="B",status="Pending Review",total_items=1,pending_items=1,failed_items=0)
-        with patch.object(frappe,"db",MagicMock()),patch.object(frappe,"get_all",return_value=[frappe._dict(name="M",company="Co")]), \
+        with patch("qcmc_logic.dynamic_reorder_fg_quarter.enabled",return_value=False), patch.object(frappe,"db",MagicMock()),patch.object(frappe,"get_all",return_value=[frappe._dict(name="M",company="Co")]), \
                 patch.object(batch,"create_batch",side_effect=[queued,completed]) as create, \
                 patch.object(batch,"populate",return_value=dict(total_items=1,pending_items=1,failed_items=0)) as populate, \
                 patch.object(s,"apply_one") as apply:

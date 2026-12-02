@@ -103,7 +103,7 @@ frappe.ui.form.on("Reorder Settings", {
                         get_query:()=>({filters:{company:d.get_value("company"),enabled:1}})},
                     {fieldname:"item_code",fieldtype:"Link",options:"Item",label:__("Item (optional)")},
                     {fieldname:"as_of",fieldtype:"Date",label:__("Calculation Date"),default:frappe.datetime.get_today()},
-                    {fieldname:"period_method",fieldtype:"Select",label:__("Demand Period Method"),options:"\nComplete Calendar Months\nRolling Days\nMonth-to-Date Inclusive",
+                    {fieldname:"period_method",fieldtype:"Select",label:__("Demand Period Method"),options:"\nComplete Calendar Months\nRolling Days\nMonth-to-Date Inclusive" + String.fromCharCode(10) + "Previous Quarter",
                         description:__("Leave blank to use the policy demand period.")},
                     {fieldname:"rolling_days",fieldtype:"Int",label:__("Rolling Days"),default:90,depends_on:"eval:doc.period_method=='Rolling Days'"}
                 ],
