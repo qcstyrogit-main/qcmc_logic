@@ -80,8 +80,8 @@ def validate_plant(mapping, policy):
 def enabled():
     import frappe
     from frappe.utils import cint
-    return bool(frappe.get_meta("Reorder Schedule Settings").has_field(ENABLE_FIELD) and
-                cint(frappe.db.get_single_value("Reorder Schedule Settings",ENABLE_FIELD)))
+    # Retired workflow: old queued jobs and stored flags cannot reactivate it.
+    return False
 
 
 def scheduled():

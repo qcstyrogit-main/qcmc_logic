@@ -30,8 +30,11 @@ def overview():
         JOIN `tabReorder Calculation Batch` b ON b.name=i.batch
         WHERE b.mapping IN %s AND i.status IN ('Pending Approval','New Configuration')""",(tuple(names),))[0][0] if names else 0
     drafts = frappe.db.count("Material Request",{"docstatus":0,"custom_replenishment_mapping":["is","set"]})
+    open_requests = frappe.db.count("Material Request",{"docstatus":1,
+        "status":["in",["Pending","Submitted","Partially Received","Partially Ordered"]],
+        "custom_replenishment_mapping":["is","set"]})
     last = frappe.get_all("Replenishment Execution History",fields=["name","status","started_at","finished_at","created"],order_by="creation desc",limit_page_length=1)
-    return dict(managed=managed,pending=pending,legacy_pending=legacy_pending,drafts=drafts,active_mappings=len(names),
+    return dict(managed=managed,pending=pending,legacy_pending=legacy_pending,drafts=drafts,open_requests=open_requests,active_mappings=len(names),
         automatic_mappings=sum(bool(m.automatic_draft_replenishment) for m in mappings),
         enabled=bool(settings.enabled),simulation=bool(settings.preview_only),
         mode=settings.replenishment_mode or "Disabled",

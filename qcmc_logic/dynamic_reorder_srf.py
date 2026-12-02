@@ -115,15 +115,8 @@ def scheduled_srf():
                 try:
                     result = _create_draft(name, automatic=True, expected_request_type="Transfer",
                                            expected_srf_region=region)
-                    request = result.get("name") if result["status"] == "Draft Created" else None
-                    status = result["status"]
-                    if request and cint(current.finalize_requests):
-                        mr = frappe.get_doc("Material Request", request, for_update=True)
-                        if (mr.docstatus != 0 or mr.material_request_type != "Material Transfer"
-                            or mr.custom_replenishment_history != name):
-                            frappe.throw("Generated SRF identity changed; review required")
-                        mr.submit()
-                        status = "Finalized"
+                    request = result.get("name") if result["status"] == "Open Created" else None
+                    status = "Finalized" if request else result["status"]
                     frappe.get_doc(dict(doctype=HISTORY, execution_key=key, region=region,
                         scheduled_date=slot.date(), scheduled_time=slot.strftime("%H:%M:%S"),
                         calculation=name, material_request=request, status=status,

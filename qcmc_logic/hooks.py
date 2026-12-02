@@ -10,8 +10,7 @@ app_license = "mit"
 doc_events = {
     "System Settings": {"on_update": "qcmc_logic.customs.cancellation_workflow.ensure_active_workflows"},
     "Reorder Policy": {"validate": "qcmc_logic.dynamic_reorder_policy.validate_policy"},
-    "Reorder Schedule Settings": {"validate": ["qcmc_logic.dynamic_reorder_schedule.validate",
-        "qcmc_logic.dynamic_reorder_fg_quarter.validate_schedule"]},
+    "Reorder Schedule Settings": {"validate": "qcmc_logic.dynamic_reorder_schedule.validate"},
     "SRF Schedule Settings": {"validate": "qcmc_logic.dynamic_reorder_srf.validate_settings"},
     "Reorder Execution History": {"before_validate": "qcmc_logic.dynamic_reorder_schedule.set_execution_key"},
     "Reorder Policy Mapping": {"before_validate": "qcmc_logic.dynamic_reorder_titles.set_title", "validate": "qcmc_logic.dynamic_reorder_policy.validate_mapping"},
@@ -761,8 +760,7 @@ scheduler_events = {
         ],
         "*/15 * * * *": ["qcmc_logic.dynamic_reorder_scheduler.monthly",
             "qcmc_logic.dynamic_reorder_replenishment.scheduled_drafts",
-            "qcmc_logic.dynamic_reorder_srf.scheduled_srf",
-            "qcmc_logic.dynamic_reorder_fg_quarter.scheduled"]
+            "qcmc_logic.dynamic_reorder_srf.scheduled_srf"]
     }
 }
 

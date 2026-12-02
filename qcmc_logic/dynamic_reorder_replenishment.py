@@ -101,17 +101,18 @@ def approved_state(name, automatic=False, read_only=False):
     if any(r.name!=row.name and reorder_row_overlaps(r, warehouses, scope)
            and not reviewed_preserved_row(r, row, h.mapping, warehouses) for r in item.reorder_levels):
         frappe.throw("Conflicting reorder rows require review")
+    if number(row.warehouse_reorder_level or 0)<=0:
+        frappe.throw("TIL requires a positive current Reorder Level")
     if number(row.warehouse_reorder_level)!=number(h.recommended_level) or number(row.warehouse_reorder_qty)!=number(h.recommended_qty):
         frappe.throw("Approved reorder values changed")
     request_type = row.material_request_type
     if request_type not in ("Manufacture","Purchase","Transfer") or policy.material_request_type not in ("Preserve",request_type) or snap.get("applied_request_type",request_type)!=request_type:
         frappe.throw("Material Request Type requires review")
     if request_type == "Transfer":
-        from qcmc_logic.dynamic_reorder_transfer import validate_transfer_source
-        if policy.material_request_type != "Preserve" or not snap.get("transfer_source_warehouse") or snap.get("transfer_source_warehouse") != mapping.get("transfer_source_warehouse"):
-            frappe.throw("Transfer source or policy changed; approve a fresh configuration")
-        validate_transfer_source(h.company, snap["transfer_source_warehouse"], h.warehouse,
-                                 warehouses, read_only=read_only)
+        from qcmc_logic.dynamic_reorder_transfer import validate_provincial_destination
+        if policy.material_request_type != "Preserve":
+            frappe.throw("Transfer policy changed; approve a fresh configuration")
+        validate_provincial_destination(h.company, h.warehouse, read_only=read_only)
     # Current locking reads, not stale prepared-report values.
     bins = frappe.db.sql("""SELECT projected_qty FROM `tabBin`
         WHERE item_code=%s AND warehouse IN %s""" + ("" if read_only else " FOR UPDATE"),
@@ -120,10 +121,10 @@ def approved_state(name, automatic=False, read_only=False):
     # Conservatively block ordered requests too: downstream supply may still be open.
     requests = frappe.db.sql("""SELECT mr.name FROM `tabMaterial Request` mr
         JOIN `tabMaterial Request Item` mri ON mri.parent=mr.name
-        WHERE mr.company=%s AND mr.docstatus IN (0,1)
+        WHERE mr.docstatus IN (0,1)
         AND COALESCE(mr.status,'Draft') NOT IN ('Stopped','Cancelled','Received','Issued','Transferred','Manufactured')
         AND mri.item_code=%s AND mri.warehouse IN %s""" + ("" if read_only else " FOR UPDATE"),
-        (h.company,item.name,tuple(warehouses)),as_dict=True)
+        (item.name,tuple(warehouses)),as_dict=True)
     precision = 0 if frappe.db.get_value("UOM",item.stock_uom,"must_be_whole_number") else cint(frappe.db.get_default("float_precision") or 3)
     qty = candidate_quantity(row.warehouse_reorder_level,row.warehouse_reorder_qty,projected,precision)
     if baseline:
@@ -131,7 +132,7 @@ def approved_state(name, automatic=False, read_only=False):
         policy = frappe._dict(policy.as_dict())
         policy.update(baseline_replenishment_terms(snap, h))
     maximum = number(policy.maximum_stock or 0)
-    if qty and maximum and projected+qty>maximum:
+    if not requests and qty and maximum and projected+qty>maximum:
         frappe.throw("Replenishment would exceed maximum stock; manual review required")
     return h,item,policy,request_type,projected,qty,sorted({r.name for r in requests})
 
@@ -147,16 +148,26 @@ def _create_draft(name, automatic=False, required_by=None, expected_request_type
     if expected_request_type and request_type != expected_request_type:
         frappe.throw("SRF request type changed; review required")
     if automatic and not expected_srf_region and request_type == "Transfer":
-        from qcmc_logic.dynamic_reorder_srf import regional_enabled
-        if regional_enabled() and cint(frappe.db.get_value("Warehouse", h.warehouse, "custom_is_province", for_update=True)):
+        if cint(frappe.db.get_value("Warehouse", h.warehouse, "custom_is_province", for_update=True)):
             frappe.throw("Provincial automatic transfers must use the SRF regional schedule")
     if expected_srf_region:
         target = frappe.db.get_value("Warehouse", h.warehouse,
             ["custom_is_province", "custom_srf_region"], as_dict=True, for_update=True)
         if not target or not cint(target.custom_is_province) or target.custom_srf_region != expected_srf_region:
             frappe.throw("SRF destination region changed; review required")
+    old = []
     if requests:
-        return {"status":"Open Material Request","requests":requests}
+        from qcmc_logic.dynamic_reorder_replacement import replacement_plan, projected_without_superseded
+        old, blockers = replacement_plan(h,item.name,request_type,requests,
+            automatic=automatic,regional=bool(expected_srf_region))
+        if blockers or not old:
+            return {"status":"Open Material Request","requests":requests,"blocking_requests":blockers}
+        projected = projected_without_superseded(h,item.name,old)
+        precision = 0 if frappe.db.get_value("UOM",item.stock_uom,"must_be_whole_number") else cint(frappe.db.get_default("float_precision") or 3)
+        qty = candidate_quantity(h.recommended_level,h.recommended_qty,projected,precision)
+        maximum = number(policy.maximum_stock or 0)
+        if qty and maximum and projected+qty>maximum:
+            frappe.throw("Replacement would exceed maximum stock; manual review required")
     if not qty:
         return {"status":"Above Reorder Level","projected_qty":float(projected)}
     readiness, reason, bom = manufacturing_readiness(item.name,h.company,request_type)
@@ -165,7 +176,8 @@ def _create_draft(name, automatic=False, required_by=None, expected_request_type
     source = None
     if request_type == "Transfer":
         from qcmc_logic.dynamic_reorder_transfer import transfer_readiness
-        readiness, reason, source = transfer_readiness(h, item.name, qty, read_only=False)
+        readiness, reason, source = transfer_readiness(h, item.name, qty, read_only=False,
+            **({"excluding_requests": [mr.name for mr in old]} if old else {}))
         if readiness != "Ready":
             return {"status":readiness,"reason":reason,"item_code":item.name}
     today = business_date()
@@ -195,10 +207,25 @@ def _create_draft(name, automatic=False, required_by=None, expected_request_type
         line["from_warehouse"] = source
     mr.update(header)
     mr.append("items",line)
-    mr.insert()
-    mr.add_comment("Comment","Consolidated replenishment from approved calculation " + h.name)
-    h.add_comment("Comment","Draft Material Request " + mr.name + " created for " + str(qty) + " " + item.stock_uom)
-    return {"status":"Draft Created","name":mr.name,"qty":float(qty),"warehouse":h.warehouse}
+    savepoint = "reorder_open_replacement"
+    frappe.db.savepoint(savepoint)
+    try:
+        mr.insert()
+        mr.submit()
+        if mr.docstatus!=1 or mr.status not in ("Pending","Submitted","Open"):
+            frappe.throw("New Material Request did not reach open submitted status")
+        from qcmc_logic.dynamic_reorder_replacement import close_superseded
+        close_superseded(old,mr)
+        mr.add_comment("Comment","Consolidated replenishment from approved calculation " + h.name)
+        h.add_comment("Comment","Open Material Request " + mr.name + " created for " + str(qty) + " " + item.stock_uom)
+    except Exception:
+        frappe.db.rollback(save_point=savepoint)
+        raise
+    result = {"status":"Open Created","name":mr.name,"qty":float(qty),"warehouse":h.warehouse,
+        "closed_requests":[prior.name for prior in old]}
+    if source:
+        result.update(transfer_source_warehouse=source, developer=item.get("custom_developer"))
+    return result
 
 
 def automatic_enabled():
@@ -256,12 +283,10 @@ def _run_batch(automatic=True, mapping=None):
             WHERE h.status='Approved' AND r.custom_managed_reorder=1 AND m.enabled=1"""
         if automatic:
             sql += " AND m.automatic_draft_replenishment=1"
-            from qcmc_logic.dynamic_reorder_srf import regional_enabled
-            if regional_enabled():
-                # Provincial transfers must use the regional schedule, even if unmapped.
-                sql += f""" AND NOT (r.material_request_type='Transfer' AND EXISTS
-                    (SELECT 1 FROM {chr(96)}tabWarehouse{chr(96)} w WHERE w.name=m.replenishment_warehouse
-                     AND w.custom_is_province=1))"""
+            # Provincial transfers run only on their own regional schedule.
+            sql += f""" AND NOT (r.material_request_type='Transfer' AND EXISTS
+                (SELECT 1 FROM {chr(96)}tabWarehouse{chr(96)} w WHERE w.name=m.replenishment_warehouse
+                 AND w.custom_is_province=1))"""
         params = ()
         if mapping:
             sql += " AND m.name=%s"
@@ -283,7 +308,7 @@ def _run_batch(automatic=True, mapping=None):
                 frappe.db.rollback()
                 result = {"status":"Failed","reason":"Review Error Log"}
                 frappe.log_error(title="Consolidated replenishment failed: "+name)
-            bucket = ("created" if result["status"]=="Draft Created" else
+            bucket = ("created" if result["status"]=="Open Created" else
                       "failed" if result["status"]=="Failed" else "skipped")
             counts[bucket] += 1
             details.append(dict(calculation=name,**result))

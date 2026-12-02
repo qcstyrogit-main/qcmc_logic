@@ -54,12 +54,12 @@ def layout(name, fields):
         existing["first_scheduled_date"].hidden=1
         existing["automatic_update_enabled"].read_only=1
         existing["automatic_update_enabled"].hidden=1
-        existing["allow_new_reorder_rows"].read_only=0
-        existing["allow_new_reorder_rows"].hidden=0
+        existing["allow_new_reorder_rows"].read_only=1
+        existing["allow_new_reorder_rows"].hidden=1
         existing["preview_only"].read_only=0
         existing["preview_only"].description="When enabled, only previews may be saved. Scheduled calculation remains preview-only."
         existing["replenishment_mode"].options="Disabled\nManual Draft\nAutomatic Draft"
-        existing["replenishment_mode"].description="Disabled by default. Manual Draft permits an explicit request from an approved calculation. Automatic Draft checks enabled mappings every 15 minutes and creates drafts only."
+        existing["replenishment_mode"].description="Disabled by default. Manual Draft permits an explicit submitted request from an approved calculation. Automatic Draft checks enabled mappings every 15 minutes; provincial SRF follows its regional schedule."
     if name=="Reorder Schedule Settings":
         existing["effective_from"].read_only=1
         existing["execution_weekday"].depends_on="eval:doc.frequency=='Weekly'"
@@ -67,6 +67,8 @@ def layout(name, fields):
         existing["execution_time"].description="Philippine time (Asia/Manila). Checker runs every 15 minutes."
         existing["maximum_retry_attempts"].description="Total attempts per scheduled date, including the initial attempt (1–10)."
     if name=="Reorder Policy":
+        existing["allow_new_reorder_rows"].read_only=1
+        existing["allow_new_reorder_rows"].hidden=1
         category=existing["inventory_category"]
         # Preserve the stored fieldname and all policy references.
         if category.fieldtype != "Link" or category.options != "Inventory Group":
@@ -132,8 +134,8 @@ def layout(name, fields):
     guidance = {
         "Reorder Settings": {
             "preview_only": ("Simulation Only (No Applying or Requests)", "Check this to prevent applying recommendations or generating replenishment requests."),
-            "allow_new_reorder_rows": ("Allow New Item Reorder Rows", "Permit approval to create a new managed reorder row when one does not exist."),
-            "replenishment_mode": ("Material Request Generation Mode", "Disabled: no requests. Manual Draft: run on demand. Automatic Draft: check enabled mappings every 15 minutes. Requests are never submitted automatically."),
+            "allow_new_reorder_rows": ("Allow New Item Reorder Rows", "Retained for compatibility only. Configure a positive Item Reorder Level manually to include an item in TIL."),
+            "replenishment_mode": ("Material Request Generation Mode", "Disabled: no requests. Manual Draft: submit on demand. Automatic Draft: automatically submit eligible requests. Older eligible requests close only after a replacement succeeds."),
         },
         "Reorder Schedule Settings": {
             "enabled": ("Enable Scheduled Calculations", "Schedules recommendations only, not Material Requests."),
@@ -150,7 +152,7 @@ def layout(name, fields):
         "Reorder Policy Mapping": {
             "warehouses": ("Warehouses to Combine", "Demand and stock are combined across these warehouses."),
             "replenishment_warehouse": ("Replenishment Destination", "The warehouse that will receive the requested supply. Must be in the combined list."),
-            "transfer_source_warehouse": ("Transfer Source Warehouse", "Required for provincial Transfer configurations. Select an eligible non-provincial FG serving warehouse of the same company."),
+            "transfer_source_warehouse": ("Transfer Source Warehouse", "Legacy mapping reference only. Provincial SRF source is resolved from Item Developer when generating a request."),
             "automatic_draft_replenishment": ("Enable Automatic Draft Requests", "Requires global Automatic Draft mode. Manual execution remains available in permitted modes."),
         },
         "Reorder Calculation History": {

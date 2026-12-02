@@ -15,7 +15,7 @@ from datetime import datetime
 
 ITEM = "EIB1048"
 COMPANY = "Multiplast Corporation"
-SOURCE = "FG - MC1"
+SOURCE = "FG - MC1"  # temporary test Developer is MC
 PARENT = "Bacolod"
 
 
@@ -81,6 +81,7 @@ def run():
             assert transfer.validate_transfer_source(COMPANY,SOURCE,wh.name,[wh.name]) == SOURCE
             result_lines.append("PASS: real temporary provincial leaf, policy and mapping validated")
             item = frappe.get_doc("Item",ITEM,for_update=True)
+            item.custom_developer = COMPANY  # temporary fixture; restored by transaction rollback
             row = item.append("reorder_levels",dict(warehouse=wh.name,warehouse_group=wh.name,
                 material_request_type="Transfer",warehouse_reorder_level=1000000,
                 warehouse_reorder_qty=1000000,custom_managed_reorder=1,custom_reorder_mapping=mapping.name))

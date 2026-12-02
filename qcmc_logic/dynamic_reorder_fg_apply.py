@@ -31,12 +31,8 @@ def candidate_reason(snapshot):
 
 
 def auto_enabled():
-    from frappe.utils import cint
-    return bool(enabled() and cint(frappe.db.get_single_value("Reorder Schedule Settings",AUTO_FIELD))
-        and cint(frappe.db.get_single_value("Reorder Settings","enabled"))
-        and not cint(frappe.db.get_single_value("Reorder Settings","preview_only"))
-        and not cint(frappe.db.get_single_value("Reorder Settings","automatic_update_enabled"))
-        and not cint(frappe.db.get_single_value("Stock Settings","auto_indent")))
+    # Legacy entry point retained for compatibility with queued jobs.
+    return False
 
 
 def apply_batch(name):

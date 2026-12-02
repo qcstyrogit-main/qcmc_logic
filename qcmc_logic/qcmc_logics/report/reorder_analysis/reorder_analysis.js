@@ -16,7 +16,7 @@ frappe.query_reports["Reorder Analysis"] = {
                 }
                 if (!report._no_refresh) return report.refresh(true);
             }},
-        {fieldname:"period_method",label:__("Demand Period Method"),fieldtype:"Select",options:"\nComplete Calendar Months\nRolling Days\nMonth-to-Date Inclusive" + String.fromCharCode(10) + "Previous Quarter"},
+        {fieldname:"period_method",label:__("Demand Period Method"),fieldtype:"Select",options:"\nComplete Calendar Months\nRolling Days\nMonth-to-Date Inclusive"},
         {fieldname:"rolling_days",label:__("Rolling Days"),fieldtype:"Int",default:90,depends_on:"eval:doc.period_method=='Rolling Days'"},
         {fieldname:"status",label:__("Status"),fieldtype:"Select",options:"\nPreview\nPending Approval\nNew Reorder Configuration\nSkipped\nFailed"},
         {fieldname:"inventory_health",label:__("Inventory Health"),fieldtype:"Select",options:"\nCritical Stock\nReorder Required\nHealthy Stock\nOverstock\nNo Demand\nNot Evaluated"},

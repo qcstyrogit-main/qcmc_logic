@@ -102,13 +102,15 @@ def _validate_material_request_references(doc):
         mr = frappe.db.get_value(
             "Material Request",
             material_request,
-            ["docstatus", "company", "material_request_type"],
-            as_dict=True,
+            ["docstatus", "company", "material_request_type", "status", "custom_replenishment_history"],
+            as_dict=True, for_update=True,
         )
         if not mr:
             frappe.throw(f"Material Request {material_request} does not exist.")
         if mr.docstatus != 1:
             frappe.throw(f"Material Request {material_request} must be submitted.")
+        if mr.get("custom_replenishment_history") and mr.get("status")=="Stopped" and (doc.docstatus!=1 or not doc.get_doc_before_save() or doc.get_doc_before_save().docstatus==0):
+            frappe.throw(f"Reorder Management Material Request {material_request} is closed.")
         if mr.material_request_type != "Material Transfer":
             frappe.throw(
                 f"Material Request {material_request} must be a Material Transfer request."
