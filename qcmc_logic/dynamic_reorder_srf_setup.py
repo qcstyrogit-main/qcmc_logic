@@ -6,6 +6,12 @@ from qcmc_logic.dynamic_reorder_setup import field, check, link
 
 
 def install():
+    install_metadata()
+    install_workspace()
+
+
+def install_metadata():
+    """Create SRF link targets before the base installer saves the workspace."""
     from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
     create_custom_fields({"Warehouse": [
         dict(fieldname="custom_srf_region", label="SRF Region", fieldtype="Select",
@@ -55,7 +61,6 @@ def install():
             frappe.clear_cache(doctype=name)
     if not frappe.get_meta(HISTORY).get_field("execution_key").unique:
         frappe.throw("SRF audit uniqueness is missing; review metadata")
-    install_workspace()
 
 
 def install_workspace():
