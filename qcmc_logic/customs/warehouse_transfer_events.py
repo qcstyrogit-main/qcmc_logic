@@ -521,8 +521,6 @@ def create_source_stock_entry(docname):
             pass
 
         # Create SLEs (this updates Bin and inserts Stock Ledger Entries)
-        from qcmc_logic.physical_count_movement_guard_v2 import guard_ledger_rows
-        guard_ledger_rows(sl_entries)
         make_sl_entries(sl_entries, allow_negative_stock=True)
 
         frappe.msgprint(f"✅ Source Stock Ledger Entries created for Warehouse Transfer {doc.name}")
@@ -603,8 +601,6 @@ def create_target_stock_entry(docname):
             pass
 
         # Create SLEs (this updates Bin and inserts Stock Ledger Entries)
-        from qcmc_logic.physical_count_movement_guard_v2 import guard_ledger_rows
-        guard_ledger_rows(sl_entries)
         make_sl_entries(sl_entries, allow_negative_stock=True)
 
         frappe.msgprint(f"✅ Target Stock Ledger Entries created for Warehouse Transfer {doc.name}")

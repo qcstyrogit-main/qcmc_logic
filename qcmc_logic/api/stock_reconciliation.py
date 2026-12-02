@@ -25,22 +25,10 @@ def _safe_float(value, default=0.0):
 
 
 def _effective_physical_count(row):
-    # Use the same validated recount parser as the reconciliation summary.
-    # A formatted or invalid recount must never silently become zero.
-    from qcmc_logic.overrides.stock_reconciliation import effective_physical_count
-
-    return effective_physical_count(row)
-
-
-def _warehouse_ledger_balance(item_code, warehouse):
-    """Warehouse book balance, independent of the optional native Bin cache."""
-    return frappe.db.get_value(
-        "Stock Ledger Entry",
-        {"item_code": item_code, "warehouse": warehouse, "is_cancelled": 0},
-        ["qty_after_transaction", "valuation_rate"],
-        order_by="posting_datetime desc, creation desc, name desc",
-        as_dict=True,
-    ) or frappe._dict(qty_after_transaction=0, valuation_rate=0)
+    recount = row.get("cost_acct_cnt")
+    if recount is None or str(recount).strip() in {"", "0.000000000"}:
+        return _safe_float(row.physical_count)
+    return _safe_float(recount)
 
 
 def _resolve_warehouse(raw_name):
@@ -162,17 +150,7 @@ class PhysicalCountNotOpen(frappe.ValidationError):
     pass
 
 
-def _reject_legacy_v2_count(doc):
-    from qcmc_logic import physical_count_reservation_v2 as registry
-    if not registry._enabled():
-        return
-    table=chr(96)+"tab"+registry.DOCTYPE+chr(96)
-    if frappe.db.sql("select name from "+table+" where reconciliation=%s and reservation_state='Active' for update",(doc.name,)):
-        raise PhysicalCountNotOpen("This reconciliation uses the V2 count journal; legacy submissions are not accepted.")
-
-
 def _ensure_pcount_open_for_scanning(doc):
-    _reject_legacy_v2_count(doc)
     workflow_state = str(doc.get("workflow_state") or "").strip()
     if doc.docstatus != 0 or workflow_state in {"For Recon", "Close Inventory"}:
         raise PhysicalCountNotOpen(
@@ -185,12 +163,6 @@ def _current_inventory_quantity(item_code, warehouse, storage_location, batch_no
     item_code = str(item_code or "").strip()
     warehouse = str(warehouse or "").strip()
     storage_location = str(storage_location or "").strip()
-    from qcmc_logic.physical_count_published_balance_v2 import read as read_published
-    published=read_published(item_code,warehouse)
-    if published is not None:
-        if batch_no or serial_no:
-            raise ValueError("Published balance does not support batch or serial identities")
-        return float(published["locations"].get(storage_location,0))
     latest_count = frappe.db.sql(
         """
         with ranked_groups as (
@@ -211,7 +183,7 @@ def _current_inventory_quantity(item_code, warehouse, storage_location, batch_no
               and coalesce(pcr.batch_no, '') = %s
               and coalesce(pcr.serial_no, '') = %s
         )
-        select sum(coalesce(cast(replace(nullif(nullif(trim(cost_acct_cnt), ''), '0.000000000'), ',', '') as decimal(21,9)), physical_count)) as physical_count,
+        select sum(coalesce(cast(nullif(nullif(cost_acct_cnt, ''), '0.000000000') as decimal(21,9)), physical_count)) as physical_count,
                max(group_counted_at) as counted_at
         from ranked_groups where row_rank = 1
         """,
@@ -502,11 +474,6 @@ def _normalize_submission_id(submission_id):
 
 
 def _lock_reconciliation(reconciliation_id):
-    from qcmc_logic import physical_count_reservation_v2 as registry
-    if registry._enabled():
-        warehouse=frappe.db.get_value("Stock Reconciliation",reconciliation_id,"set_warehouse")
-        if warehouse:
-            registry._lock_warehouse(warehouse)
     rows = frappe.db.sql(
         "select name from `tabStock Reconciliation` where name = %s for update",
         (reconciliation_id,),
@@ -1178,35 +1145,6 @@ def post_pending_pcount_adjustments(doc):
         )
         planned.append((aggregate, entry, current, variance))
 
-    # Location counts may discover stock already recorded at warehouse level
-    # but not allocated to a location. Never post that stock again as a receipt.
-    unallocated_covered = defaultdict(float)
-    net_variance = defaultdict(float)
-    positive_variance = defaultdict(float)
-    for aggregate, entry, current, variance in planned:
-        key = (entry.item_code, entry.warehouse)
-        net_variance[key] += variance
-        if variance > 1e-9:
-            positive_variance[key] += variance
-        if str(aggregate.groups[0].submission_id or "").startswith("AUTO-UNALLOCATED-"):
-            unallocated_covered[key] += max(0, current - aggregate.effective_count)
-    for (item_code, warehouse), variance in net_variance.items():
-        ledger_qty = _safe_float(_warehouse_ledger_balance(item_code, warehouse).qty_after_transaction)
-        if ledger_qty + variance < -1e-9:
-            frappe.throw(f"Physical Count would make warehouse stock negative for {item_code} at {warehouse}.")
-        if positive_variance[(item_code, warehouse)] > 1e-9:
-            if warehouse not in unallocated_cache:
-                unallocated_cache[warehouse] = {
-                    row.item_code: _safe_float(row.quantity)
-                    for row in _get_unallocated_warehouse_balances(warehouse)
-                }
-            unresolved = unallocated_cache[warehouse].get(item_code, 0) - unallocated_covered[(item_code, warehouse)]
-            if unresolved > 1e-9:
-                frappe.throw(
-                    f"{item_code} at {warehouse} has {unresolved:g} unallocated warehouse stock. "
-                    "Reconcile existing stock to Storage Locations before posting a positive count variance."
-                )
-
     receipt_rows = [(entry, variance) for _, entry, _, variance in planned if variance > 1e-9]
     issue_rows = [(entry, variance) for _, entry, _, variance in planned if variance < -1e-9]
     receipt = _make_pcount_stock_entry(doc, "Material Receipt", receipt_rows, doc.name) if receipt_rows else None
@@ -1717,9 +1655,6 @@ def upload_pcount_submission(reconciliation_id, entries, submission_id, mobile_t
 
     # Cheap acceptance checks only. Item/location/UOM/baseline validation stays
     # in the background processor so the scanner is not held open by ERP work.
-    from qcmc_logic import physical_count_reservation_v2 as registry
-    if registry._enabled():
-        _lock_reconciliation(reconciliation_id)
     doc = frappe.get_doc("Stock Reconciliation", reconciliation_id)
     ensure_scanner_warehouse_access(user, [doc.set_warehouse], require_transact=True)
     _ensure_pcount_open_for_scanning(doc)
@@ -1947,13 +1882,9 @@ def submit_pcount_entries(
         if not isinstance(entries, list):
             frappe.throw("Entries must be a list")
 
-        from qcmc_logic import physical_count_reservation_v2 as registry
-        if registry._enabled():
-            _lock_reconciliation(reconciliation_id)
         doc = frappe.get_doc("Stock Reconciliation", reconciliation_id)
 
         ensure_scanner_warehouse_access(user, [doc.set_warehouse], require_transact=True)
-        _reject_legacy_v2_count(doc)
 
         if doc.docstatus != 0:
             frappe.local.response["http_status_code"] = 400
@@ -2295,7 +2226,6 @@ def add_manual_pcount_row(
         _lock_reconciliation(reconciliation_id)
         doc = frappe.get_doc("Stock Reconciliation", reconciliation_id)
         doc.check_permission("write")
-        _reject_legacy_v2_count(doc)
         if not doc.get("custom_physical_count") or doc.docstatus != 0:
             frappe.throw("Only a Draft Physical Count can accept manual entries.")
         if str(doc.workflow_state or "").strip() != "For Recon":
@@ -2457,16 +2387,12 @@ def get_pcount_state(reconciliation_id, mobile_token=None):
 
 def _get_physical_location_balances(warehouse):
     """Return authoritative positive balances for every physical location."""
-    from qcmc_logic.physical_count_published_balance_v2 import enabled,overlay_report
-    if enabled():
-        from qcmc_logic.physical_count_reservation_v2 import _lock_warehouse
-        _lock_warehouse(warehouse)
-    balances=frappe.db.sql(
+    return frappe.db.sql(
         """
         with ranked_counts as (
             select pcr.item_code,
                    coalesce(nullif(pcr.location, ''), pcr.inventory_location) as location,
-                   coalesce(cast(replace(nullif(nullif(trim(pcr.cost_acct_cnt), ''), '0.000000000'), ',', '') as decimal(21,9)), pcr.physical_count) as physical_count,
+                   coalesce(cast(nullif(nullif(pcr.cost_acct_cnt, ''), '0.000000000') as decimal(21,9)), pcr.physical_count) as physical_count,
                    coalesce(pcr.submitted_at, sr.modified) as counted_at,
                    row_number() over (
                        partition by pcr.item_code, pcr.warehouse,
@@ -2562,11 +2488,10 @@ def _get_physical_location_balances(warehouse):
         {"warehouse": warehouse},
         as_dict=True,
     )
-    return overlay_report(warehouse,balances)
 
 
 def _get_unallocated_warehouse_balances(warehouse, physical_balances=None):
-    """Return positive warehouse ledger stock not represented by a physical location."""
+    """Return positive ERP Bin stock not represented by a physical location."""
     physical_balances = (
         physical_balances
         if physical_balances is not None
@@ -2576,27 +2501,21 @@ def _get_unallocated_warehouse_balances(warehouse, physical_balances=None):
     for balance in physical_balances:
         located_by_item[balance.item_code] += _safe_float(balance.quantity)
 
-    ledger_rows = frappe.db.sql(
-        f"""
-        with latest_sle as (
-            select item_code, warehouse, qty_after_transaction,
-                   row_number() over (partition by item_code, warehouse
-                       order by posting_datetime desc, creation desc, name desc) as rn
-            from {chr(96)}tabStock Ledger Entry{chr(96)}
-            where warehouse = %(warehouse)s and is_cancelled = 0
-        )
-        select sle.item_code, coalesce(item.item_name, sle.item_code) as item_name,
-               item.stock_uom, sle.warehouse, sle.qty_after_transaction
-        from `latest_sle` sle
-        inner join `tabItem` item on item.name = sle.item_code
-        where sle.rn = 1 and sle.qty_after_transaction > 0.000000001
+    bin_rows = frappe.db.sql(
+        """
+        select bin.item_code, coalesce(item.item_name, bin.item_code) as item_name,
+               item.stock_uom, bin.warehouse, bin.actual_qty
+        from `tabBin` bin
+        inner join `tabItem` item on item.name = bin.item_code
+        where bin.warehouse = %(warehouse)s
+          and bin.actual_qty > 0.000000001
         """,
         {"warehouse": warehouse},
         as_dict=True,
     )
     unallocated = []
-    for row in ledger_rows:
-        quantity = _safe_float(row.qty_after_transaction) - located_by_item[row.item_code]
+    for row in bin_rows:
+        quantity = _safe_float(row.actual_qty) - located_by_item[row.item_code]
         if quantity > 0.000000001:
             unallocated.append(frappe._dict(
                 item_code=row.item_code,
