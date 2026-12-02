@@ -35,6 +35,9 @@ def demand_period(as_of, method="Complete Calendar Months", months=3, rolling_da
     """
     if method == "Complete Calendar Months":
         return historical_months(as_of, months)
+    if method == "Previous Quarter":
+        first = as_of.replace(month=((as_of.month-1)//3)*3+1, day=1)
+        return historical_months(first, 3)
     end = as_of - timedelta(days=1)
     if method == "Rolling Days":
         if not isinstance(rolling_days,int) or not 1 <= rolling_days <= 1096:

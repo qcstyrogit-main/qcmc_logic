@@ -9,8 +9,9 @@ from qcmc_logic import dynamic_reorder_replenishment as replenishment
 
 ITEM = "EIB1048"
 COMPANY = "QC Styropackaging Corporation"
-STA = "FG - Sta Clara"
-GUYONG = "FG - Guyong"
+# Historical variable names: STA is the primary, GUYONG the redundant fixture.
+STA = "FG - Guyong"
+GUYONG = "FG - Sta Clara"
 
 
 def run():

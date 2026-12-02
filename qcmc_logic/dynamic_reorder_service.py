@@ -65,6 +65,10 @@ def preview_rows(company, warehouse=None, item_group=None, item_code=None, as_of
         frappe.throw("Future calculation dates are not supported")
     config, base_policy = load_mapping(company,mapping,as_of)
     warehouses = mapping_warehouses(config)
+    quarterly = period_method == "Previous Quarter"
+    if quarterly:
+        from qcmc_logic.dynamic_reorder_fg_quarter import validate_plant
+        validate_plant(config, base_policy)
     if warehouse and warehouse not in warehouses:
         frappe.throw("Warehouse is outside the selected mapping")
     if not active_on(config,as_of) or not base_policy.enabled:
@@ -162,8 +166,13 @@ def preview_rows(company, warehouse=None, item_group=None, item_code=None, as_of
             if policy.seasonal_profile and policy.seasonal_profile not in profiles:
                 profiles[policy.seasonal_profile] = frappe.get_doc("Seasonal Demand Profile",policy.seasonal_profile)
             profile = profiles.get(policy.seasonal_profile)
-            extended = historical_months(as_of,cint(profile.history_months)) if profile and profile.mode=="Automatic" else None
-            sources = configured_sources(policy)
+            seasonal_as_of = as_of.replace(month=((as_of.month-1)//3)*3+1, day=1) if quarterly else as_of
+            extended = historical_months(seasonal_as_of,cint(profile.history_months)) if profile and profile.mode=="Automatic" else None
+            if quarterly:
+                from qcmc_logic.dynamic_reorder_fg_quarter import SOURCES
+                sources = SOURCES
+            else:
+                sources = configured_sources(policy)
             demand_key = (periods[0][0],periods[-1][1],bool(policy.deduct_returns),sources)
             seasonal_key = (extended[0][0],extended[-1][1],bool(policy.deduct_returns),sources) if extended and getdate(item.creation)<=extended[0][0] else None
             for key in {demand_key,seasonal_key}-{None}:
@@ -176,7 +185,11 @@ def preview_rows(company, warehouse=None, item_group=None, item_code=None, as_of
         start,end,deduct,sources = key
         data = {}; names = sorted(names)
         for offset in range(0,len(names),500):
-            data.update(monthly_demand(company,warehouses,names[offset:offset+500],start,end,deduct,sources=sources))
+            if quarterly:
+                from qcmc_logic.dynamic_reorder_fg_demand import plant_monthly_demand
+                data.update(plant_monthly_demand(company,warehouses,names[offset:offset+500],start,end,deduct))
+            else:
+                data.update(monthly_demand(company,warehouses,names[offset:offset+500],start,end,deduct,sources=sources))
         demand_data[key] = data
     for item,common,policy,override,method,days,periods,profile,extended,demand_key,seasonal_key in prepared:
         try:
@@ -206,6 +219,16 @@ def preview_rows(company, warehouse=None, item_group=None, item_code=None, as_of
                     max(qty,level-common["projected_qty"]) if (level or qty) and common["projected_qty"]<=level else Decimal(0))
             if common["production_mode"]=="Make to Order":
                 recommendation["suggested_replenishment"] = Decimal(0)
+            if quarterly:
+                total_dispatch = sum(history.values(),Decimal(0))
+                historical_days = sum((b-a).days+1 for a,b in periods)
+                common.update(dispatch_breakdown={k:sum(total(demand,m.replace(day=1),k) for m,_ in periods)
+                    for k in ("wts_out","dr","issuance_to_prod")},
+                    weekly_average=total_dispatch*7/historical_days, total_dispatch=total_dispatch,
+                    unclassified_out=sum(total(demand,m.replace(day=1),"unclassified_out") for m,_ in periods))
+                if common["unclassified_out"] and recommendation.get("status") in ("Preview","Pending Approval"):
+                    recommendation["status"]="Pending Approval"
+                    recommendation["reason"]=(recommendation.get("reason") or "")+"; Unclassified external stock exits require business review"
             result.append(dict(common,monthly_demand={str(k):v for k,v in history.items()},
                 demand_sources=list(demand_key[3]),demand_period_method=method,rolling_days=days,
                 period_segments=[(str(a),str(b)) for a,b in periods],historical_start=str(periods[0][0]),historical_end=str(periods[-1][1]),

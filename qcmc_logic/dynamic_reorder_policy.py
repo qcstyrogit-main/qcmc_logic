@@ -79,14 +79,14 @@ def reorder_row_overlaps(row, warehouses, scope):
 
 
 def reviewed_preserved_row(row, owned, mapping, warehouses):
-    """Only a marked Guyong row with a valid managed Sta Clara counterpart is excluded."""
+    """Only a marked redundant row with a valid managed counterpart is excluded."""
     return bool(owned and owned.get("custom_managed_reorder")
         and owned.get("custom_reorder_mapping") == mapping
-        and owned.get("warehouse") == "FG - Sta Clara"
+        and owned.get("warehouse") in ("FG - Sta Clara", "FG - Guyong")
         and owned.get("material_request_type") == "Manufacture"
         and set(warehouses) == {"FG - Sta Clara", "FG - Guyong"}
-        and row.get("warehouse") == "FG - Guyong"
-        and row.get("warehouse_group") == "FG - Guyong"
+        and row.get("warehouse") in warehouses and row.get("warehouse") != owned.get("warehouse")
+        and row.get("warehouse_group") == row.get("warehouse")
         and row.get("material_request_type") == "Manufacture"
         and not row.get("custom_managed_reorder")
         and not row.get("custom_reorder_mapping")

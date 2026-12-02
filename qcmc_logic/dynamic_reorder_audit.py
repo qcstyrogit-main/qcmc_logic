@@ -95,7 +95,8 @@ def validate_application(h, item):
     fresh = rows[0]
     for field in ("company","mapping","warehouse","item_code","policy","override","warehouses",
                   "production_mode","material_request_type","reorder_row","legacy_reorder_rows","transfer_source_warehouse",
-                  "period_segments","demand_sources","policy_snapshot","monthly_demand","requires_initial_approval"):
+                  "period_segments","demand_sources","policy_snapshot","monthly_demand","requires_initial_approval",
+                  "dispatch_breakdown","weekly_average","total_dispatch","unclassified_out"):
         if key(snap.get(field)) != key(fresh.get(field)):
             frappe.throw("Calculation scope or inputs changed (" + field + "); generate a fresh preview")
     for field, saved in (("reorder_level",h.recommended_level),("reorder_qty",h.recommended_qty),

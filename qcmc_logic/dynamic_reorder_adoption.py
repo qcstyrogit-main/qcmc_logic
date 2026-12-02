@@ -20,10 +20,10 @@ GROUPS = {
     "FG - MC1": (149, "Manufacture"),
     "FG - Pampanga - MC": (30, "Transfer"),
     "FG - Quezon - MC": (19, "Transfer"),
-    "FG - Sta Clara": (207, "Manufacture"),
+    "FG - Guyong": (207, "Manufacture"),
     "FG - Zamboanga - MC": (41, "Transfer"),
 }
-PRESERVED = {"FG - Guyong": (207, "Manufacture"),
+PRESERVED = {"FG - Sta Clara": (207, "Manufacture"),
              "Motorpool - EDSA": (1, "Purchase"),
              "Stockroom - EDSA": (1, "Purchase")}
 
@@ -31,7 +31,13 @@ PRESERVED = {"FG - Guyong": (207, "Manufacture"),
 def inventory_plan(rows, groups=None, preserved=None):
     """Classify existing rows without inferring policy parameters or ownership."""
     groups = GROUPS if groups is None else groups
-    preserved = PRESERVED if preserved is None else preserved
+    # Accept the reviewed legacy import or the clean consolidated baseline.
+    # Partial removal remains an error; never infer a new expected count.
+    if preserved is None:
+        preserved = dict(PRESERVED)
+        if not any(row.get("warehouse") == "FG - Sta Clara" for row in rows):
+            preserved.pop("FG - Sta Clara")
+    counterpart = {"FG - Sta Clara": "FG - Guyong", "FG - Guyong": "FG - Sta Clara"}
     counts, classifications, problems = Counter(), Counter(), []
     candidates, retained, already_managed, guyong = [], [], [], []
     by_pair = defaultdict(list)
@@ -61,13 +67,13 @@ def inventory_plan(rows, groups=None, preserved=None):
         if wh in preserved:
             if row.get("custom_managed_reorder") or row.get("custom_reorder_mapping") or row.get("custom_reorder_history"):
                 issues.append("Preserved row already has custom ownership")
-            if wh == "FG - Guyong" and len(by_pair[(item, "FG - Sta Clara")]) != 1:
-                issues.append("Guyong has no unique Sta Clara counterpart")
-            if wh != "FG - Guyong" and item != "RGP72CB228":
+            if wh in counterpart and len(by_pair[(item, counterpart[wh])]) != 1:
+                issues.append(wh + " has no unique " + counterpart[wh] + " counterpart")
+            if wh not in counterpart and item != "RGP72CB228":
                 issues.append("Unexpected preserved Purchase item")
             if row.get("custom_reorder_excluded_mapping"):
                 issues.append("Preserved row already marked; reconcile separately")
-            if wh == "FG - Guyong":
+            if wh in counterpart:
                 guyong.append(dict(row=name, item=item, warehouse=wh,
                     reorder_level=str(row.get("warehouse_reorder_level")),
                     reorder_qty=str(row.get("warehouse_reorder_qty"))))
@@ -147,6 +153,7 @@ def inspect_import():
 def expected_scope(warehouse):
     return {
         "FG - Sta Clara": {"FG - Sta Clara", "FG - Guyong"},
+        "FG - Guyong": {"FG - Sta Clara", "FG - Guyong"},
         "FG - MC1": {"FG - MC1", "FG - MC2"},
     }.get(warehouse, {warehouse})
 
@@ -176,12 +183,13 @@ def mapping_plan(inventory, mappings):
             continue
         changes.append(dict(row, mapping=m["name"]))
     changes.sort(key=lambda r: r["row"])
-    sta = {r["item"]: r for r in changes if r["warehouse"] == "FG - Sta Clara"}
+    primaries = {(r["item"], r["warehouse"]): r for r in changes}
+    counterpart_warehouse = {"FG - Sta Clara": "FG - Guyong", "FG - Guyong": "FG - Sta Clara"}
     exclusions = []
     for row in inventory.get("guyong", []):
-        counterpart = sta.get(row["item"])
+        counterpart = primaries.get((row["item"], counterpart_warehouse.get(row["warehouse"])))
         if not counterpart:
-            issues.append(dict(row=row["row"], reason="No approved Sta Clara adoption candidate"))
+            issues.append(dict(row=row["row"], reason="No approved consolidated adoption candidate"))
             continue
         exclusions.append(dict(row, mapping=counterpart["mapping"]))
     exclusions.sort(key=lambda r: r["row"])
@@ -278,13 +286,14 @@ def adopt_existing(expected_digest=None, apply=False):
                  "warehouse_reorder_level","warehouse_reorder_qty","custom_managed_reorder",
                  "custom_reorder_mapping","custom_reorder_history","custom_reorder_excluded_mapping"],
                 as_dict=True, for_update=True)
-            if (not current or current.parent != change["item"] or current.warehouse != "FG - Guyong"
-                    or current.warehouse_group != "FG - Guyong" or current.material_request_type != "Manufacture"
+            if (not current or current.parent != change["item"] or current.warehouse != change["warehouse"]
+                    or current.warehouse not in ("FG - Sta Clara", "FG - Guyong")
+                    or current.warehouse_group != current.warehouse or current.material_request_type != "Manufacture"
                     or str(current.warehouse_reorder_level) != change["reorder_level"]
                     or str(current.warehouse_reorder_qty) != change["reorder_qty"]
                     or current.custom_managed_reorder or current.custom_reorder_mapping
                     or current.custom_reorder_history or current.custom_reorder_excluded_mapping):
-                frappe.throw("Preserved Guyong row changed: " + change["row"])
+                frappe.throw("Preserved consolidated row changed: " + change["row"])
             frappe.db.set_value("Item Reorder", change["row"],
                 "custom_reorder_excluded_mapping", change["mapping"])
         _require_disabled()

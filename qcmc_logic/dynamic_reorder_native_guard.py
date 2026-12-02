@@ -22,7 +22,7 @@ def protected_pairs(doc):
     )
     protection = "custom_managed_reorder=1"
     if frappe.get_meta("Item Reorder").has_field("custom_reorder_excluded_mapping"):
-        protection += " OR (warehouse='FG - Guyong' AND COALESCE(custom_reorder_excluded_mapping,'')!='')"
+        protection += " OR (warehouse IN ('FG - Sta Clara','FG - Guyong') AND COALESCE(custom_reorder_excluded_mapping,'')!='')"
     managed = frappe.db.sql(
         """SELECT parent, warehouse FROM `tabItem Reorder`
            WHERE parent IN (""" + placeholders + """)

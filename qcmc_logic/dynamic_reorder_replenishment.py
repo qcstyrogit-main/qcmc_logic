@@ -142,8 +142,19 @@ def create_draft(name, required_by=None):
     return _create_draft(name, required_by=required_by) if required_by else _create_draft(name)
 
 
-def _create_draft(name, automatic=False, required_by=None):
+def _create_draft(name, automatic=False, required_by=None, expected_request_type=None, expected_srf_region=None):
     h,item,policy,request_type,projected,qty,requests = approved_state(name,automatic=automatic)
+    if expected_request_type and request_type != expected_request_type:
+        frappe.throw("SRF request type changed; review required")
+    if automatic and not expected_srf_region and request_type == "Transfer":
+        from qcmc_logic.dynamic_reorder_srf import regional_enabled
+        if regional_enabled() and cint(frappe.db.get_value("Warehouse", h.warehouse, "custom_is_province", for_update=True)):
+            frappe.throw("Provincial automatic transfers must use the SRF regional schedule")
+    if expected_srf_region:
+        target = frappe.db.get_value("Warehouse", h.warehouse,
+            ["custom_is_province", "custom_srf_region"], as_dict=True, for_update=True)
+        if not target or not cint(target.custom_is_province) or target.custom_srf_region != expected_srf_region:
+            frappe.throw("SRF destination region changed; review required")
     if requests:
         return {"status":"Open Material Request","requests":requests}
     if not qty:
@@ -245,6 +256,12 @@ def _run_batch(automatic=True, mapping=None):
             WHERE h.status='Approved' AND r.custom_managed_reorder=1 AND m.enabled=1"""
         if automatic:
             sql += " AND m.automatic_draft_replenishment=1"
+            from qcmc_logic.dynamic_reorder_srf import regional_enabled
+            if regional_enabled():
+                # Provincial transfers must use the regional schedule, even if unmapped.
+                sql += f""" AND NOT (r.material_request_type='Transfer' AND EXISTS
+                    (SELECT 1 FROM {chr(96)}tabWarehouse{chr(96)} w WHERE w.name=m.replenishment_warehouse
+                     AND w.custom_is_province=1))"""
         params = ()
         if mapping:
             sql += " AND m.name=%s"

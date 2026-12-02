@@ -15,13 +15,13 @@ from qcmc_logic.dynamic_reorder_adoption import GROUPS, expected_scope
 FILENAME = "Reorder_Baseline_QC_MC.xlsx"
 CHECKSUM = "69716c6da89b3fb1d8aedb1487115be5e40ecfa8bd3d54320e5bde6b33de9fc3"
 WAREHOUSES = {
-    "33N35": "FG - Sta Clara", "QCEDS": "FG - EDSA", "MULTI": "FG - MC1",
+    "33N35": "FG - Guyong", "QCEDS": "FG - EDSA", "MULTI": "FG - MC1",
     "BACOL": "FG - Bacolod - MC", "CDO": "FG - CDO - MC",
     "CEBU": "FG - Cebu - MC", "DAVAO": "FG - Davao - MC",
     "ILOIL": "FG - Iloilo - MC", "LAUNI": "FG - La Union - MC",
     "CALAB": "FG - Laguna - MC", "PAMPA": "FG - Pampanga - MC",
     "QUEZO": "FG - Quezon - MC", "ZAMBO": "FG - Zamboanga - MC",
-    "STA CLARA - GUYONG": "FG - Sta Clara", "EDSA": "FG - EDSA",
+    "STA CLARA - GUYONG": "FG - Guyong", "EDSA": "FG - EDSA",
 }
 POLICY_FIELDS = ("lead_time", "safety_days", "coverage_days", "minimum_stock", "maximum_stock",
     "moq", "order_multiple", "production_batch", "material_request_type", "demand_period_method",
@@ -95,12 +95,12 @@ def reconcile(plan, entries, item_names):
     if matched != set(entries):
         raise ValueError("Incomplete Excel baseline")
     for row in plan["exclusions"]:
-        ident = key(row["item"], "FG - Sta Clara")
+        ident = key(row["item"], {"FG - Sta Clara": "FG - Guyong", "FG - Guyong": "FG - Sta Clara"}[row["warehouse"]])
         terms = entries.get(ident)
         if (not terms or names[ident[0]] != [row["item"]]
                 or Decimal(terms["level"]) != Decimal(row["reorder_level"])
                 or Decimal(terms["qty"]) != Decimal(row["reorder_qty"])):
-            raise ValueError("Preserved Guyong configuration mismatch: " + str(ident))
+            raise ValueError("Preserved consolidated configuration mismatch: " + str(ident))
 
 
 def digest(value):

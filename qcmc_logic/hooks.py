@@ -10,7 +10,9 @@ app_license = "mit"
 doc_events = {
     "System Settings": {"on_update": "qcmc_logic.customs.cancellation_workflow.ensure_active_workflows"},
     "Reorder Policy": {"validate": "qcmc_logic.dynamic_reorder_policy.validate_policy"},
-    "Reorder Schedule Settings": {"validate": "qcmc_logic.dynamic_reorder_schedule.validate"},
+    "Reorder Schedule Settings": {"validate": ["qcmc_logic.dynamic_reorder_schedule.validate",
+        "qcmc_logic.dynamic_reorder_fg_quarter.validate_schedule"]},
+    "SRF Schedule Settings": {"validate": "qcmc_logic.dynamic_reorder_srf.validate_settings"},
     "Reorder Execution History": {"before_validate": "qcmc_logic.dynamic_reorder_schedule.set_execution_key"},
     "Reorder Policy Mapping": {"before_validate": "qcmc_logic.dynamic_reorder_titles.set_title", "validate": "qcmc_logic.dynamic_reorder_policy.validate_mapping"},
     "Item Reorder Override": {"before_validate": "qcmc_logic.dynamic_reorder_titles.set_title", "validate": "qcmc_logic.dynamic_reorder_policy.validate_override"},
@@ -284,6 +286,16 @@ for _collaboration_event in ("before_validate", "before_update_after_submit", "b
         "qcmc_logic.api.delivery_workbench_collaboration.guard_edit",
     ]
 
+from qcmc_logic.physical_count_movement_guard_v2 import register_hooks as _register_pcount_v2_hooks
+_register_pcount_v2_hooks(doc_events)
+for _pcv2_event in ("before_validate", "before_submit"):
+    _pcv2_handlers = doc_events.setdefault("Stock Reconciliation", {}).get(_pcv2_event, [])
+    if isinstance(_pcv2_handlers, str):
+        _pcv2_handlers = [_pcv2_handlers]
+    doc_events["Stock Reconciliation"][_pcv2_event] = [
+        "qcmc_logic.physical_count_session_v2.guard_workflow", *_pcv2_handlers,
+    ]
+
 before_request = [
     "qcmc_logic.patches.oauth_patch.ensure_fac_oauth_alias",
     "qcmc_logic.overrides.lms_inject.redirect_login_to_lms_login",
@@ -555,6 +567,8 @@ before_migrate = [
 after_migrate = [
     "qcmc_logic.patches.retire_delivery_note_scheduling_fields.execute",
     "qcmc_logic.dynamic_reorder_setup.install",
+    "qcmc_logic.dynamic_reorder_srf_setup.install",
+    "qcmc_logic.dynamic_reorder_fg_setup.install",
     "qcmc_logic.picking_status.ensure_fields",
     "qcmc_logic.warehouse_transfer_connections.ensure_connections_fields",
     "qcmc_logic.patches.update_purchase_request_attention.execute",
@@ -756,7 +770,9 @@ scheduler_events = {
             "qcmc_logic.api.zkteco.fetch_and_insert_attendance_logs"
         ],
         "*/15 * * * *": ["qcmc_logic.dynamic_reorder_scheduler.monthly",
-            "qcmc_logic.dynamic_reorder_replenishment.scheduled_drafts"]
+            "qcmc_logic.dynamic_reorder_replenishment.scheduled_drafts",
+            "qcmc_logic.dynamic_reorder_srf.scheduled_srf",
+            "qcmc_logic.dynamic_reorder_fg_quarter.scheduled"]
     }
 }
 
@@ -844,6 +860,7 @@ extend_bootinfo = [
 ]
 # Dynamic Reorder starts Administrator-only until scoped permission tests pass.
 for _reorder_doctype in (
+    "SRF Schedule Settings", "SRF Execution History",
     "Replenishment Execution History", "Reorder Execution History", "Reorder Settings", "Reorder Schedule Settings", "Reorder Policy",
     "Reorder Policy Mapping", "Seasonal Demand Profile",
     "Item Reorder Override", "Reorder Calculation History","Reorder Calculation Batch","Reorder Calculation Item",

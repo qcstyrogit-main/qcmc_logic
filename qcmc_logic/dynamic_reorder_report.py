@@ -28,6 +28,9 @@ def execute(filters=None):
         ("stock_coverage_days","Actual Coverage Days","Float",None,135),("projected_coverage_days","Projected Coverage Days","Float",None,150),("overstock_coverage_days","Overstock Limit Days","Int",None,145),("maximum_stock","Maximum Stock","Float",None,130),("material_request_type","Request Type","Data",None,130),
         ]:
         columns.append(dict(fieldname=field,label=label,fieldtype=kind,options=options,width=width))
+    if f.period_method=="Previous Quarter":
+        for field,label in (("wts_out","WTS Out (Net)"),("dr","DR (Net)"),("issuance_to_prod","Issuance to Prod (Net)"),("total_dispatch","Quarter Dispatch"),("weekly_average","Weekly Average"),("unclassified_out","Unclassified Stock Exits")):
+            columns.append(dict(fieldname=field,label=label,fieldtype="Float",width=145))
     if not f.company or not f.mapping:
         return columns,[]
     rows=preview_rows(f.company,f.warehouse,f.item_group,f.item_code,f.as_of,f.period_method or None,f.rolling_days if f.period_method=="Rolling Days" else None,mapping=f.mapping)
@@ -36,6 +39,8 @@ def execute(filters=None):
     if f.seasonal_only: rows=[r for r in rows if r.get("seasonal_indices")]
     if f.changed_only: rows=[r for r in rows if "reorder_level" in r and (r["reorder_level"]!=r.get("previous_level") or r["reorder_qty"]!=r.get("previous_qty"))]
     for r in rows:
+        if f.period_method=="Previous Quarter":
+            r.update(r.get("dispatch_breakdown") or {})
         r["warehouse_scope"] = ", ".join(r.get("warehouses") or [])
         monthly=list((r.get("monthly_demand") or {}).values())
         for i in range(3): r["month_"+str(i+1)]=monthly[i] if i<len(monthly) else None

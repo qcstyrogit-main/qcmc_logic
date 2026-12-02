@@ -13,7 +13,7 @@ class TestExcelBaseline(unittest.TestCase):
         entries = {("I1", "FG - Sta Clara"): terms}
         plan = dict(ready=True, changes=[dict(item="i1", warehouse="FG - Sta Clara",
                     reorder_level="12.340", reorder_qty="20")],
-                    exclusions=[dict(item="i1", reorder_level="12.34", reorder_qty="20")])
+                    exclusions=[dict(item="i1", warehouse="FG - Guyong", reorder_level="12.34", reorder_qty="20")])
         return plan, entries
 
     def test_exact_values_and_case_insensitive_unique_match(self):
