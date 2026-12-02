@@ -164,6 +164,10 @@ def install():
     frappe.db.add_index("Reorder Calculation Item",["batch","status"])
     from qcmc_logic.dynamic_reorder_titles import install_titles
     install_titles()
+    # Workspace JSON can already reference SRF DocTypes on the first migration.
+    # The separate SRF after_migrate hook runs later, so create its link targets now.
+    from qcmc_logic.dynamic_reorder_srf_setup import install_metadata
+    install_metadata()
     install_workspace()
     organize_schedule_workspace()
     install_search_navigation()
