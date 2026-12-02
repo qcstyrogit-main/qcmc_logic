@@ -65,13 +65,6 @@ def get_location_balances(item_code, warehouse, batch_no=None):
 	receipts, so SLE-only picking misses valid physical locations.
 	"""
 	from qcmc_logic.api.stock_reconciliation import _current_inventory_quantity
-	from qcmc_logic.physical_count_published_balance_v2 import read as read_published
-	published=read_published(item_code,warehouse)
-	if published is not None:
-		if batch_no:
-			raise ValueError("Published balance does not support batch identities")
-		return [frappe._dict(location=loc,available_qty=float(q))
-			for loc,q in sorted(published["locations"].items()) if q>0.000000001]
 
 	params = {"item": item_code, "warehouse": warehouse}
 	candidates = frappe.db.sql("""

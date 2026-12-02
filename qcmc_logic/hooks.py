@@ -286,16 +286,6 @@ for _collaboration_event in ("before_validate", "before_update_after_submit", "b
         "qcmc_logic.api.delivery_workbench_collaboration.guard_edit",
     ]
 
-from qcmc_logic.physical_count_movement_guard_v2 import register_hooks as _register_pcount_v2_hooks
-_register_pcount_v2_hooks(doc_events)
-for _pcv2_event in ("before_validate", "before_submit"):
-    _pcv2_handlers = doc_events.setdefault("Stock Reconciliation", {}).get(_pcv2_event, [])
-    if isinstance(_pcv2_handlers, str):
-        _pcv2_handlers = [_pcv2_handlers]
-    doc_events["Stock Reconciliation"][_pcv2_event] = [
-        "qcmc_logic.physical_count_session_v2.guard_workflow", *_pcv2_handlers,
-    ]
-
 before_request = [
     "qcmc_logic.patches.oauth_patch.ensure_fac_oauth_alias",
     "qcmc_logic.overrides.lms_inject.redirect_login_to_lms_login",
