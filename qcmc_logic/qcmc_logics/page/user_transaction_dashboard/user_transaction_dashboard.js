@@ -134,7 +134,14 @@ class UserTransactionDashboard {
         this.$root.on("click", "[data-utd-jump]", event => {
             const target = $(event.currentTarget).attr("data-utd-jump");
             const selector = {overview: ".utd-cards-host", charts: ".utd-chart-host", details: ".utd-results"}[target];
-            this.$root.find(selector)?.[0]?.scrollIntoView({behavior: "smooth", block: "start"});
+            const section = this.$root.find(selector)?.[0];
+            const scroller = document.querySelector("body > .main-section");
+            if (!section || !scroller) return;
+            const pageHead = document.querySelector("#page-user-transaction-dashboard .page-head");
+            const offset = (pageHead?.getBoundingClientRect().height || 0) + 12;
+            const top = scroller.scrollTop + section.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offset;
+            const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+            scroller.scrollTo({top: Math.max(0, Math.min(top, max)), behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
         });
         this.$root.on("click", "[data-utd-action]", event => {
             const action = $(event.currentTarget).attr("data-utd-action");
@@ -732,9 +739,36 @@ class UserTransactionDashboard {
         const style = document.createElement("style");
         style.id = "user-transaction-dashboard-style";
         style.textContent = `
-            html:has(> body[data-route="user-transaction-dashboard"]) { height: 100%; overflow: hidden; }
-            body[data-route="user-transaction-dashboard"] { height: 100vh; height: 100dvh; overflow: hidden; }
-            body[data-route="user-transaction-dashboard"] > .main-section { height: 100vh; height: 100dvh; min-height: 0; overflow-y: auto; }
+            /* Desk has one viewport scroller. Nested fixed-height page wrappers
+               otherwise leave a second scrollbar and a viewport of empty space. */
+            @media screen {
+                html:has(> body[data-route="user-transaction-dashboard"]) {
+                    height:100%; max-height:100%; overflow:hidden !important;
+                }
+                body[data-route="user-transaction-dashboard"] {
+                    height:100vh; height:100dvh; min-height:0; max-height:100dvh;
+                    margin:0; overflow:hidden !important;
+                }
+                body[data-route="user-transaction-dashboard"] > .main-section {
+                    box-sizing:border-box; flex:1 1 auto; min-width:0; min-height:0;
+                    height:100%; max-height:100%; overflow-x:hidden; overflow-y:auto;
+                    overscroll-behavior-y:contain; scrollbar-gutter:auto;
+                }
+                body[data-route="user-transaction-dashboard"] > .main-section > #body,
+                body[data-route="user-transaction-dashboard"] #page-user-transaction-dashboard,
+                body[data-route="user-transaction-dashboard"] #page-user-transaction-dashboard .page-wrapper,
+                body[data-route="user-transaction-dashboard"] #page-user-transaction-dashboard .page-body,
+                body[data-route="user-transaction-dashboard"] #page-user-transaction-dashboard .page-content,
+                body[data-route="user-transaction-dashboard"] #page-user-transaction-dashboard .layout-main,
+                body[data-route="user-transaction-dashboard"] #page-user-transaction-dashboard .layout-main-section-wrapper,
+                body[data-route="user-transaction-dashboard"] #page-user-transaction-dashboard .layout-main-section {
+                    height:auto !important; min-height:0 !important; max-height:none !important;
+                    overflow:visible !important; min-width:0;
+                }
+                body[data-route="user-transaction-dashboard"] #page-user-transaction-dashboard .page-head {
+                    position:sticky; top:0; z-index:6;
+                }
+            }
             .user-transaction-dashboard { box-sizing: border-box; width: 100%; min-width: 0; padding: 16px clamp(16px, 2.5vw, 36px) 48px; --utd-ink: #17324d; --utd-accent: #245b93; }
             .user-transaction-dashboard .utd-workspace-bar {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px;}
             .user-transaction-dashboard .utd-section-nav,.user-transaction-dashboard .utd-report-tools,.user-transaction-dashboard .utd-quick-dates {display:flex;align-items:center;gap:7px;flex-wrap:wrap;}
