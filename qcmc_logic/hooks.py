@@ -602,6 +602,7 @@ after_migrate = [
 # include js, css files in header of desk.html
 # app_include_css = "/assets/qcmc_logic/css/qcmc_logic.css"
 app_include_js = [
+    "/assets/qcmc_logic/js/desk_presence.js",
     "/assets/qcmc_logic/js/transaction_cancellation.js?v=3",
     "/assets/qcmc_logic/js/process_card_workbench_cache.js?v=20261110-2",
     "/assets/qcmc_logic/js/dynamic_reorder.js?v=20261126-v11",
@@ -676,6 +677,7 @@ jinja = {
     "methods": [
         "qcmc_logic.api.hmo_print.get_hmo_plan_year_history",
         "qcmc_logic.customs.sales_order_print.get_sales_order_slip_items",
+        "qcmc_logic.customs.weekly_production_plan_print.get_weekly_production_plan_print_rows",
         "qcmc_logic.wts_barcode.get_wts_code128_svg",
         "qcmc_logic.wts_qr.get_wts_qr_svg",
     ],

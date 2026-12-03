@@ -10,6 +10,8 @@ from frappe.utils import add_days, flt, getdate
 
 
 PLAN_LENGTH_DAYS = 14
+NO_SCHEDULE_PRODUCT_CODE = "NS"
+NO_SCHEDULE_PRODUCT_DESCRIPTION = "NO SCHEDULE RUN"
 
 
 class WeeklyProductionPlan(Document):
@@ -57,7 +59,11 @@ class WeeklyProductionPlan(Document):
 
 		for table_field, label in (("item_1_schedule", _("FG 1")), ("item_2_schedule", _("FG 2"))):
 			for row in self.get(table_field):
-				if row.product_code and not item_has_active_bom_for_machine(row.product_code, row.machine):
+				if (
+					row.product_code
+					and not is_no_schedule_product(row.product_code)
+					and not item_has_active_bom_for_machine(row.product_code, row.machine)
+				):
 					frappe.throw(
 						_("{0}, row {1}: {2} must have an active submitted BOM for machine {3}.").format(
 							label, row.idx, row.product_code, frappe.bold(row.machine)
@@ -243,6 +249,11 @@ def validate_slot_paid_hours(rows, hours_field: str, table_label: str) -> None:
 
 def is_extrusion_section(section: str | None) -> bool:
 	return (section or "").strip().upper().startswith("EXTRUSION")
+
+
+def is_no_schedule_product(item_code: str | None) -> bool:
+	"""Identify the planning-only row used to reserve hours without production."""
+	return (item_code or "").strip().upper() == NO_SCHEDULE_PRODUCT_CODE
 
 
 def calculate_extrusion_values(
@@ -505,6 +516,14 @@ def get_item_production_details(item_code: str, machine: str, check_permission: 
 		frappe.throw(_("Not permitted to read Weekly Production Plans."), frappe.PermissionError)
 	if not item_code or not machine:
 		return {}
+	if is_no_schedule_product(item_code):
+		return {
+			"product_description": NO_SCHEDULE_PRODUCT_DESCRIPTION,
+			"cavs": 0,
+			"soph": 0,
+			"std_weight_gm": 0,
+			"cycle_time": 0,
+		}
 
 	bom = frappe.db.sql(
 		"""
@@ -634,9 +653,16 @@ def get_machine_fg_items(
 	machine = (filters or {}).get("machine")
 	if not machine:
 		return []
+	return _query_machine_fg_items(txt, machine, start, page_len)
 
+
+def _query_machine_fg_items(txt: str, machine: str, start: int, page_len: int) -> list[list]:
 	return frappe.db.sql(
 		"""
+		select %(no_schedule_code)s as name, %(no_schedule_description)s as description
+		where %(no_schedule_code)s like %(txt)s
+			or %(no_schedule_description)s like %(txt)s
+		union
 		select distinct item.name, item.description
 		from `tabItem` item
 		inner join `tabBOM` bom on bom.item = item.name
@@ -658,13 +684,28 @@ def get_machine_fg_items(
 				or item.item_name like %(txt)s
 				or item.description like %(txt)s
 			)
-		order by item.name
+		order by name
 		limit %(start)s, %(page_len)s
 		""",
 		{
 			"machine": machine,
+			"no_schedule_code": NO_SCHEDULE_PRODUCT_CODE,
+			"no_schedule_description": NO_SCHEDULE_PRODUCT_DESCRIPTION,
 			"txt": f"%{txt}%",
 			"start": start,
 			"page_len": page_len,
 		},
 	)
+
+
+@frappe.whitelist()
+def get_machine_fg_item_options(txt: str = "", machine: str | None = None) -> list[dict]:
+	"""Autocomplete options for FG 1's planning-only product-code field."""
+	if not machine:
+		return []
+
+	rows = _query_machine_fg_items(txt, machine, start=0, page_len=20)
+	return [
+		{"value": item_code, "label": item_code, "description": description or ""}
+		for item_code, description in rows
+	]

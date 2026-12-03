@@ -713,7 +713,9 @@ function open_scheduled_item_dialog(frm, scheduleRow, tableField, rowName = null
 		{ fieldname: "machine", label: __("Machine"), fieldtype: "Link", options: "Workstation", read_only: 1, default: scheduleRow.machine },
 		{ fieldname: "plan_date", label: __("Plan Date"), fieldtype: "Date", read_only: 1, default: scheduleRow.plan_date },
 		...(secondary ? [{ fieldname: "fg1_product_code", label: __("FG 1 Item"), fieldtype: "Link", options: "Item", reqd: 1, default: defaultFg1Product, get_query: () => ({ filters: { name: ["in", fg1Rows.map((row) => row.product_code)] } }) }] : []),
-		{ fieldname: "product_code", label: __("Prodcode"), fieldtype: "Link", options: "Item", reqd: 1, default: existing?.product_code || initialProduct, get_query: () => ({ query: "qcmc_logic.qcmc_logics.doctype.weekly_production_plan.weekly_production_plan.get_machine_fg_items", filters: { machine: scheduleRow.machine } }), onchange: () => load_dialog_product_details(dialog, scheduleRow.machine, secondary, frm, scheduleRow) },
+		{ fieldname: "product_code", label: __("Prodcode"), fieldtype: secondary ? "Link" : "Autocomplete", options: secondary ? "Item" : [{ value: "NS", label: "NS", description: __("NO SCHEDULE RUN") }], ignore_validation: secondary ? 0 : 1, reqd: 1, default: existing?.product_code || initialProduct, get_query: () => secondary
+			? { query: "qcmc_logic.qcmc_logics.doctype.weekly_production_plan.weekly_production_plan.get_machine_fg_items", filters: { machine: scheduleRow.machine } }
+			: { query: "qcmc_logic.qcmc_logics.doctype.weekly_production_plan.weekly_production_plan.get_machine_fg_item_options", params: { machine: scheduleRow.machine } }, onchange: () => load_dialog_product_details(dialog, scheduleRow.machine, secondary, frm, scheduleRow) },
 		{ fieldname: "product_description", label: __("Proddesc"), fieldtype: "Data", read_only: 1, default: existing?.product_description },
 		{ fieldname: "cavs", label: __("Cavs"), fieldtype: "Int", read_only: 1, default: existing?.cavs },
 	];
@@ -827,6 +829,18 @@ function calculate_extrusion_dialog_paid_time_from_kgs(dialog) {
 function apply_extrusion_dialog_kgs(values) {
 	const kgs = flt(values.number_of_kgs);
 	const soph = flt(values.soph);
+	const prodcode = values.roll_code || values.product_code || "";
+	if (prodcode.startsWith("NS")) {
+		values.plan_hours = calculate_net_paid_hours(
+			values.paid_time,
+			values.vos,
+			values.change_over,
+			values.stabilization,
+		);
+		values.number_of_kgs = 0;
+		values.number_of_rolls = 0;
+		return true;
+	}
 	if (kgs < 0 || soph <= 0) {
 		frappe.msgprint({
 			title: __("Invalid NoofKgs"),
@@ -923,6 +937,18 @@ function calculate_dialog_paid_hours_from_volume(dialog) {
 function apply_dialog_daily_volume(values) {
 	const quantity = flt(values.daily_volume_qty);
 	const soph = flt(values.soph);
+	const prodcode = values.roll_code || values.product_code || "";
+	if (prodcode.startsWith("NS")) {
+		values.plan_hrs = calculate_net_paid_hours(
+			values.paid_hrs,
+			values.vos,
+			values.cm_co,
+			values.stab,
+		);
+		values.daily_volume_qty = 0;
+		values.daily_volume_kgs = 0;
+		return true;
+	}
 	if (quantity < 0 || soph <= 0) {
 		frappe.msgprint({
 			title: __("Invalid Daily Volume Qty"),

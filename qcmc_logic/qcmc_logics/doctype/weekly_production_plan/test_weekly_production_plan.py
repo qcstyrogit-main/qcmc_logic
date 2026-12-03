@@ -8,7 +8,9 @@ from qcmc_logic.qcmc_logics.doctype.weekly_production_plan.weekly_production_pla
 	calculate_secondary_values,
 	extract_production_rows,
 	get_item_production_details,
+	get_machine_fg_item_options,
 	get_possible_sales_order_items,
+	is_no_schedule_product,
 	is_extrusion_section,
 	make_record_no,
 	sync_secondary_values,
@@ -61,6 +63,33 @@ class TestWeeklyProductionPlan(unittest.TestCase):
 		self.assertTrue(is_extrusion_section("EXTRUSION35"))
 		self.assertTrue(is_extrusion_section(" extrusion99 "))
 		self.assertFalse(is_extrusion_section("CPS"))
+
+	def test_no_schedule_product_matching_is_case_insensitive(self):
+		self.assertTrue(is_no_schedule_product("NS"))
+		self.assertTrue(is_no_schedule_product(" ns "))
+		self.assertFalse(is_no_schedule_product("NS-ITEM"))
+
+	@patch("qcmc_logic.qcmc_logics.doctype.weekly_production_plan.weekly_production_plan.frappe")
+	def test_no_schedule_product_details_do_not_require_a_bom(self, frappe):
+		details = get_item_production_details("NS", "MACHINE-1", check_permission=False)
+
+		self.assertEqual(details["product_description"], "NO SCHEDULE RUN")
+		self.assertEqual(details["soph"], 0)
+		frappe.db.sql.assert_not_called()
+
+	@patch("qcmc_logic.qcmc_logics.doctype.weekly_production_plan.weekly_production_plan.frappe")
+	def test_machine_fg_autocomplete_returns_option_objects(self, frappe):
+		frappe.db.sql.return_value = [["NS", "NO SCHEDULE RUN"], ["ITEM-1", "First item"]]
+
+		options = get_machine_fg_item_options("it", "MACHINE-1")
+
+		self.assertEqual(
+			options,
+			[
+				{"value": "NS", "label": "NS", "description": "NO SCHEDULE RUN"},
+				{"value": "ITEM-1", "label": "ITEM-1", "description": "First item"},
+			],
+		)
 
 	@patch("qcmc_logic.qcmc_logics.doctype.weekly_production_plan.weekly_production_plan.frappe")
 	def test_slot_paid_hours_accepts_a_total_of_24(self, frappe):

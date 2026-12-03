@@ -1,0 +1,155 @@
+<style>
+  @page { size: A4 landscape; margin: 7mm 6mm 9mm; }
+  .print-format { padding: 0 !important; }
+  .wpp-print { color: #000; font-family: Arial, sans-serif; font-size: 7px; }
+  .wpp-header { position: relative; min-height: 58px; text-align: center; }
+  .wpp-logo { position: absolute; top: 0; left: 36px; max-width: 90px; max-height: 42px; }
+  .wpp-company { color: #e00000; font-size: 11px; font-weight: 700; padding-top: 3px; }
+  .wpp-title { font-size: 10px; font-weight: 700; margin-top: 3px; }
+  .wpp-covered { font-size: 9px; font-weight: 700; margin-top: 2px; }
+  .wpp-status { font-size: 9px; font-weight: 700; }
+  .wpp-form-code { position: absolute; right: 54px; top: 0; font-size: 7px; }
+  .wpp-record { font-size: 8px; font-weight: 700; margin: 1px 0 3px 6px; }
+  .wpp-table, .wpp-summary, .wpp-materials { border-collapse: collapse; table-layout: fixed; width: 100%; }
+  .wpp-table th, .wpp-table td, .wpp-summary th, .wpp-summary td, .wpp-materials th, .wpp-materials td {
+    border: .6px solid #000; padding: 2px 2px; line-height: 9px; vertical-align: top;
+  }
+  .wpp-table th, .wpp-summary th, .wpp-materials th { font-weight: 400; text-align: center; vertical-align: middle; }
+  .wpp-table .num, .wpp-summary .num, .wpp-materials .num { text-align: right; white-space: nowrap; }
+  .wpp-table .center { text-align: center; }
+  .wpp-table .machine-start td { border-top-width: 1.2px; }
+  .wpp-table .subtotal td { border-top-width: 1px; font-weight: 400; }
+  .wpp-table .description { overflow-wrap: anywhere; }
+  .wpp-footer { margin-top: 8px; page-break-inside: avoid; }
+  .wpp-summary-label { float: left; width: 10%; font-size: 9px; font-weight: 700; padding: 7px 0 0 6px; }
+  .wpp-summary { float: left; width: 74%; font-size: 7px; }
+  .wpp-clear { clear: both; }
+  .wpp-signatures { width: 100%; margin-top: 10px; border-collapse: collapse; font-size: 8px; }
+  .wpp-signatures td { width: 33.33%; vertical-align: top; }
+  .wpp-signature-line { border-top: .7px solid #000; width: 145px; margin-top: 25px; text-align: center; padding-top: 3px; }
+  .wpp-materials { width: 360px; margin: 0 auto; font-size: 8px; }
+  .wpp-materials td:first-child { text-align: center; font-weight: 700; }
+  thead { display: table-header-group; }
+  tr { page-break-inside: avoid; }
+</style>
+
+{% set company_logo = frappe.db.get_value("Company", doc.company, "company_logo") %}
+{% set rows = get_weekly_production_plan_print_rows(doc) %}
+{% set totals = namespace(paid=0, vos=0, cmco=0, stab=0, plan=0, pcs=0, kgs=0) %}
+{% set material_pcs = {} %}
+{% set material_kgs = {} %}
+
+<div class="wpp-print">
+  <div class="wpp-header">
+    {% if company_logo %}<img class="wpp-logo" src="{{ company_logo }}">{% endif %}
+    <div class="wpp-company">{{ doc.company }}</div>
+    <div class="wpp-title">Production Scheduler for ({{ doc.section }})</div>
+    <div class="wpp-covered">Date Covered: {{ frappe.utils.formatdate(doc.start_date, "MMMM d, YYYY") }} to : {{ frappe.utils.formatdate(doc.end_date, "MMMM d, YYYY") }}</div>
+    <div class="wpp-status">{{ "FINAL" if doc.docstatus == 1 else (doc.workflow_state or "DRAFT") }}</div>
+    <div class="wpp-form-code">PIC-QR-002 / rev 01 / July 07, 2017</div>
+  </div>
+
+  <div class="wpp-record">Record No : {{ doc.record_no }} Rev-0</div>
+
+  <table class="wpp-table">
+    <colgroup>
+      <col style="width:5%"><col style="width:20%"><col style="width:6%"><col style="width:4%">
+      <col style="width:5%"><col style="width:4%"><col style="width:4%"><col style="width:4%">
+      <col style="width:5%"><col style="width:5%"><col style="width:5%"><col style="width:4%">
+      <col style="width:7%"><col style="width:7%"><col style="width:7%"><col style="width:8%">
+    </colgroup>
+    <thead>
+      <tr>
+        <th rowspan="2">Machine</th><th rowspan="2">Product Code and Description</th><th rowspan="2">Plan<br>Date</th>
+        <th rowspan="2">Cav</th><th rowspan="2">Paid<br>Time</th><th rowspan="2">VOS</th><th rowspan="2">CM/<br>CO</th>
+        <th rowspan="2">Stab</th><th rowspan="2">PlanHrs</th><th rowspan="2">StdWt<br>(gms)</th><th rowspan="2">CT/rpm</th>
+        <th rowspan="2">OME</th><th rowspan="2">SOPH<br>w/ FRate</th><th colspan="2">Daily Plan Volume</th><th rowspan="2">Remarks</th>
+      </tr>
+      <tr><th>In Pcs</th><th>In Kgs</th></tr>
+    </thead>
+    <tbody>
+      {% set state = namespace(machine=None, machine_paid=0, machine_vos=0, machine_cmco=0, machine_stab=0, machine_plan=0, machine_pcs=0, machine_kgs=0) %}
+      {% for row in rows %}
+        {% if state.machine and row.machine != state.machine %}
+          <tr class="subtotal">
+            <td></td><td class="num">Sub Total :</td><td></td><td></td>
+            <td class="num">{{ "{:,.2f}".format(state.machine_paid) }}</td><td class="num">{{ "{:,.2f}".format(state.machine_vos) }}</td>
+            <td class="num">{{ "{:,.2f}".format(state.machine_cmco) }}</td><td class="num">{{ "{:,.2f}".format(state.machine_stab) }}</td>
+            <td class="num">{{ "{:,.2f}".format(state.machine_plan) }}</td><td></td><td></td><td></td><td></td>
+            <td class="num">{{ "{:,.0f}".format(state.machine_pcs) }}</td><td class="num">{{ "{:,.2f}".format(state.machine_kgs) }}</td><td></td>
+          </tr>
+          {% set state.machine_paid = 0 %}{% set state.machine_vos = 0 %}{% set state.machine_cmco = 0 %}
+          {% set state.machine_stab = 0 %}{% set state.machine_plan = 0 %}{% set state.machine_pcs = 0 %}{% set state.machine_kgs = 0 %}
+        {% endif %}
+        {% set new_machine = row.machine != state.machine %}
+        <tr class="{{ 'machine-start' if new_machine else '' }}">
+          <td>{{ row.machine if new_machine else '' }}</td>
+          <td class="description">{% if row.is_secondary %}<strong>FG 2:</strong> {% endif %}{{ row.product_code }}{% if row.product_description %} - {{ row.product_description }}{% endif %}</td>
+          <td class="center">{{ frappe.utils.formatdate(row.plan_date, "MMM d") }}</td>
+          {% if row.is_placeholder %}
+          <td colspan="13"></td>
+          {% else %}
+          <td class="num">{{ row.cavs or '' }}</td>
+          <td class="num">{{ "{:.2f}".format(row.paid_hrs or 0) if row.paid_hrs is not none else '' }}</td><td class="num">{{ "{:.2f}".format(row.vos or 0) if row.vos is not none else '' }}</td>
+          <td class="num">{{ "{:.2f}".format(row.cm_co or 0) if row.cm_co else '' }}</td><td class="num">{{ "{:.2f}".format(row.stab or 0) if row.stab else '' }}</td>
+          <td class="num">{{ "{:.2f}".format(row.plan_hrs or 0) if row.plan_hrs else '' }}</td><td class="num">{{ "{:.2f}".format(row.std_weight_gm or 0) if row.std_weight_gm else '' }}</td>
+          <td class="num">{{ "{:.2f}".format(row.cycle_time or 0) }}</td><td class="num">{{ "{:.0f}".format(row.f_rate or 0) if row.f_rate else '' }}</td>
+          <td class="num">{{ "{:,.2f}".format(row.soph or 0) if row.soph else '' }}</td><td class="num">{{ "{:,.0f}".format(row.daily_volume_qty or 0) if row.daily_volume_qty else '' }}</td>
+          <td class="num">{{ "{:,.2f}".format(row.daily_volume_kgs or 0) if row.daily_volume_kgs else '' }}</td><td>{{ row.remarks or '' }}</td>
+          {% endif %}
+        </tr>
+        {% set state.machine = row.machine %}
+        {% set state.machine_paid = state.machine_paid + (row.paid_hrs or 0) %}{% set state.machine_vos = state.machine_vos + (row.vos or 0) %}
+        {% set state.machine_cmco = state.machine_cmco + (row.cm_co or 0) %}{% set state.machine_stab = state.machine_stab + (row.stab or 0) %}
+        {% set state.machine_plan = state.machine_plan + (row.plan_hrs or 0) %}{% set state.machine_pcs = state.machine_pcs + (row.daily_volume_qty or 0) %}
+        {% set state.machine_kgs = state.machine_kgs + (row.daily_volume_kgs or 0) %}
+        {% set totals.paid = totals.paid + (row.paid_hrs or 0) %}{% set totals.vos = totals.vos + (row.vos or 0) %}
+        {% set totals.cmco = totals.cmco + (row.cm_co or 0) %}{% set totals.stab = totals.stab + (row.stab or 0) %}
+        {% set totals.plan = totals.plan + (row.plan_hrs or 0) %}{% set totals.pcs = totals.pcs + (row.daily_volume_qty or 0) %}
+        {% set totals.kgs = totals.kgs + (row.daily_volume_kgs or 0) %}
+        {% set material = (row.mat_type or 'UNCLASSIFIED')|upper %}
+        {% set _ = material_pcs.update({material: material_pcs.get(material, 0) + (row.daily_volume_qty or 0)}) %}
+        {% set _ = material_kgs.update({material: material_kgs.get(material, 0) + (row.daily_volume_kgs or 0)}) %}
+      {% endfor %}
+      {% if state.machine %}
+        <tr class="subtotal">
+          <td></td><td class="num">Sub Total :</td><td></td><td></td>
+          <td class="num">{{ "{:,.2f}".format(state.machine_paid) }}</td><td class="num">{{ "{:,.2f}".format(state.machine_vos) }}</td>
+          <td class="num">{{ "{:,.2f}".format(state.machine_cmco) }}</td><td class="num">{{ "{:,.2f}".format(state.machine_stab) }}</td>
+          <td class="num">{{ "{:,.2f}".format(state.machine_plan) }}</td><td></td><td></td><td></td><td></td>
+          <td class="num">{{ "{:,.0f}".format(state.machine_pcs) }}</td><td class="num">{{ "{:,.2f}".format(state.machine_kgs) }}</td><td></td>
+        </tr>
+      {% endif %}
+    </tbody>
+  </table>
+
+  <div class="wpp-footer">
+    <div class="wpp-summary-label">Summary :</div>
+    <table class="wpp-summary">
+      <tr><th>Paid<br>Time</th><th>Planned<br>VOS</th><th>C-Mould /<br>C-Over</th><th>Heat Up<br>Stab Run</th><th>Plan Run<br>Hrs</th><th>Machine<br>Utilization</th><th colspan="2">Plan Volume for the Week</th></tr>
+      <tr>
+        <td class="num">{{ "{:,.2f}".format(totals.paid) }}</td><td class="num">{{ "{:,.2f}".format(totals.vos) }}</td>
+        <td class="num">{{ "{:,.2f}".format(totals.cmco) }}</td><td class="num">{{ "{:,.2f}".format(totals.stab) }}</td>
+        <td class="num">{{ "{:,.2f}".format(totals.plan) }}</td><td class="num">{{ "{:.0f}%".format((totals.plan / totals.paid * 100) if totals.paid else 0) }}</td>
+        <td class="num">{{ "{:,.0f}".format(totals.pcs) }} pcs</td><td class="num">{{ "{:,.2f}".format(totals.kgs) }} kg</td>
+      </tr>
+    </table>
+    <div class="wpp-clear"></div>
+
+    <table class="wpp-signatures">
+      <tr>
+        <td><strong>Prepared by:</strong><div class="wpp-signature-line">{{ doc.owner }}</div></td>
+        <td>
+          <table class="wpp-materials">
+            <tr><th></th><th>In pcs</th><th>In Kgs</th></tr>
+            {% for material in ['PET', 'PP', 'PS', 'PSP'] %}
+              <tr><td>{{ material }}</td><td class="num">{{ "{:,.0f}".format(material_pcs.get(material, 0)) }}</td><td class="num">{{ "{:,.2f}".format(material_kgs.get(material, 0)) }}</td></tr>
+            {% endfor %}
+          </table>
+        </td>
+        <td style="padding-left: 55px;"><strong>Approved by:</strong><div class="wpp-signature-line">PLANT MANAGER</div></td>
+      </tr>
+    </table>
+    <div style="margin: 4px 0 0 6px;"><strong>Remarks :</strong></div>
+  </div>
+</div>

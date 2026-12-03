@@ -34,6 +34,44 @@ class TestUserTransactionDashboard(unittest.TestCase):
         with self.assertRaises(frappe.PermissionError):
             get("user-transaction-dashboard")
 
+    def test_live_presence_permission(self):
+        frappe.set_user("Guest")
+        with patch.object(frappe, "get_all", side_effect=AssertionError("Unauthorized data read")):
+            with self.assertRaises(frappe.PermissionError):
+                self.dashboard.get_live_activity()
+
+    def test_live_presence_is_site_wide_and_does_not_expose_sessions(self):
+        result = self.dashboard.get_live_activity()
+        names = [row["user"] for row in result["users"]]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertNotIn("Guest", names)
+        excluded = self.dashboard._lms_only_users()
+        for row in result["users"]:
+            self.assertIn(row["status"], {"active", "signed_in", "offline"})
+            self.assertNotIn("sid", row)
+            self.assertNotIn("sessiondata", row)
+            self.assertNotIn(row["user"], excluded)
+
+    def test_version_action_classification(self):
+        import json
+        classify = lambda changes, **extra: self.dashboard._version_action(json.dumps({"changed": changes, **extra}))
+        self.assertEqual(classify([["docstatus", 0, 1], ["remarks", "", "approved"]]), "submitted")
+        self.assertEqual(classify([["docstatus", 1, 2]]), "cancelled")
+        self.assertEqual(classify([["remarks", "old", "new"]]), "edited")
+        self.assertEqual(classify([], row_changed=[["items", "row", 0, [["qty", 1, 2]]]]), "edited")
+        self.assertIsNone(classify([["name", "old", "amended"]]))
+        self.assertIsNone(classify([], created_by="Administrator"))
+        self.assertIsNone(self.dashboard._version_action("invalid JSON"))
+
+    def test_action_reports_and_trends_reconcile(self):
+        day = str(getdate())
+        for action in ("created", "edited", "submitted", "cancelled", "workflow", "all"):
+            with self.subTest(action=action):
+                data = self.dashboard.get_data(day, day, action_type=action)
+                trend = self.dashboard.get_creation_trend(day, day, interval="day", action_type=action)
+                self.assertEqual(data["totals"]["total"], sum(trend["values"]))
+                self.assertEqual(data["totals"]["total"], sum(row["total"] for row in data["rows"]))
+
     def test_invalid_and_missing_dates_are_rejected(self):
         for start, end in [(None, None), ("2026-10-01", None),
                            (None, "2026-10-30"), ("2026-10-31", "2026-10-01"),
