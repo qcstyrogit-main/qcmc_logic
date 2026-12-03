@@ -2,7 +2,7 @@
 (() => {
     const API = "qcmc_logic.qcmc_logics.page.user_transaction_dashboard.user_transaction_dashboard.";
     const escape = value => frappe.utils.escape_html(String(value ?? ""));
-    const metricLabels = {documents:"Documents Created", using:"Using", not_using:"Not Using", usage_rate:"Usage Rate", adoption:"Using vs Not Using"};
+    const metricLabels = {documents:"Recorded Actions", using:"Using", not_using:"Not Using", usage_rate:"Usage Rate", adoption:"Using vs Not Using"};
     const groupLabels = {module:"Module", doctype:"DocType", user:"User", overall:"Overall", day:"Day", month:"Month"};
     const typeLabels = {bar:"Bar", stacked_bar:"Stacked Bar", line:"Line", pie:"Pie", donut:"Donut"};
 
@@ -16,7 +16,7 @@
             (config.type === "line" && !["day","month"].includes(config.group_by)) ||
             (config.type === "stacked_bar" && config.metric !== "adoption") ||
             (["pie","donut"].includes(config.type) && !(config.metric === "documents" || (config.metric === "adoption" && config.group_by === "overall")))) {
-            throw new Error("Use line charts for creation trends, stacked bars for Using vs Not Using, and pie/donut for transaction shares or overall adoption.");
+            throw new Error("Use line charts for action trends, stacked bars for Using vs Not Using, and pie/donut for transaction shares or overall adoption.");
         }
         return {...config, title:config.title.trim()};
     }
@@ -26,7 +26,7 @@
         for (const row of rows) {
             const count = types.reduce((sum, dt) => sum + Number(row.counts[dt] || 0), 0);
             documents += count;
-            if (row.monitored && types.some(dt => (row.can_create || []).includes(dt))) {
+            if (row.monitored && types.some(dt => (row.can_act || row.can_create || []).includes(dt))) {
                 eligible++;
                 if (count > 0) using++;
             }
@@ -38,7 +38,7 @@
         validate(config);
         if (["day","month"].includes(config.group_by)) {
             const trend = scope.trend || {labels:[],values:[]};
-            return {labels:trend.labels, datasets:[{name:__("Documents Created"),values:trend.values}], empty:!trend.values.some(value=>value>0), categories:trend.labels.length};
+            return {labels:trend.labels, datasets:[{name:__("Recorded Actions"),values:trend.values}], empty:!trend.values.some(value=>value>0), categories:trend.labels.length};
         }
         const groups = new Map();
         if (config.group_by === "overall") groups.set("overall", {label:__("Selected scope"), types:scope.doctypes, rows:scope.rows});
@@ -107,11 +107,11 @@
 
     function scope_description(scope) {
         const selected = scope.selections || {};
-        return `${__("Modules")}: ${(selected.modules || []).join(", ") || __("All")} · ${__("DocTypes")}: ${(selected.doctypes || []).join(", ") || __("All")} · ${__("Department")}: ${(selected.departments || []).map(d => d === "__unassigned__" ? __("Unassigned") : d).join(", ") || __("All")} · ${__("Users")}: ${(selected.users || []).join(", ") || __("All")}`;
+        return `${__("Action Type")}: ${__(scope.action_type || "created")} · ${__("Modules")}: ${(selected.modules || []).join(", ") || __("All")} · ${__("DocTypes")}: ${(selected.doctypes || []).join(", ") || __("All")} · ${__("Department")}: ${(selected.departments || []).map(d => d === "__unassigned__" ? __("Unassigned") : d).join(", ") || __("All")} · ${__("Users")}: ${(selected.users || []).join(", ") || __("All")}`;
     }
 
     function report_html(scope, charts, summary, generated) {
-        const cards = [[__("Using"),summary.using],[__("Not Using"),summary.not_using],[__("Usage Rate"),summary.usage_rate == null ? "—" : `${summary.usage_rate}%`],[__("Total Transactions"),summary.documents]];
+        const cards = [[__("Using"),summary.using],[__("Not Using"),summary.not_using],[__("Usage Rate"),summary.usage_rate == null ? "—" : `${summary.usage_rate}%`],[__("Total Recorded Actions"),summary.documents]];
         return `<!doctype html><html><head><meta charset="utf-8"><title>${escape(__("User Transaction Management Report"))}</title><style>
             *{box-sizing:border-box}body{font:10px/1.35 Arial,sans-serif;color:#243448;margin:18px}
             .report-header{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;padding:0 0 9px;border-bottom:2px solid #254b72;margin-bottom:10px}
@@ -141,7 +141,7 @@
             </style></head><body><main class="report-sheet" id="report-sheet"><header class="report-header"><div><h1>${escape(__("User Transaction Management Report"))}</h1>
             <p>${escape(__("Creation period"))}: ${escape(scope.date_from)} — ${escape(scope.date_to)} · ${escape(scope_description(scope))}<br>${escape(__("Generated"))}: ${escape(generated)}</p></div><div class="report-label">QCMC ERPNext<br>INTERNAL MANAGEMENT REPORT</div></header>
             <div class="cards">${cards.map(([label,value])=>`<div class="card">${escape(label)}<strong>${escape(value ?? 0)}</strong></div>`).join("")}</div>
-            <p class="report-note">${escape(__("All document statuses are included. Usage compares enabled System Users with current Create permission. Charts use the full selected scope, independently of the grid Activity View. Historical counts are retained; permissions are current, not historical snapshots."))}</p>
+            <p class="report-note">${escape(__("Counts are recorded events, not unique documents. Workflow events may coincide with Version events. Missing audit history is not reconstructed. Usage compares enabled System Users with current relevant permissions. Charts use the full selected scope, independently of the grid Activity View. Historical counts are retained; permissions are current, not historical snapshots."))}</p>
             <div class="report-charts">${charts.map(chart=>`<section class="report-chart"><h2>${escape(chart.title)}</h2><p>${escape(__(metricLabels[chart.metric]))} · ${escape(__(groupLabels[chart.group_by]))}${chart.top_n && !["day","month"].includes(chart.group_by) ? ` · ${escape(__("Top"))} ${chart.top_n}` : ""}</p>${chart.svg || ""}${chart.model.empty ? `<p>${escape(__("No values for this selection."))}</p>` : ""}${data_table(chart.model)}</section>`).join("")}</div></main>
             </body></html>`;
     }
@@ -187,8 +187,8 @@
                 {id:"adoption",title:__("Using vs Not Using"),type:"donut",metric:"adoption",group_by:"overall",top_n:0},
                 {id:"modules",title:__("Transactions by Module"),type:"bar",metric:"documents",group_by:"module",top_n:10},
                 {id:"doctypes",title:__("Most-used DocTypes"),type:"bar",metric:"documents",group_by:"doctype",top_n:10},
-                {id:"users",title:__("Top Users by Documents Created"),type:"bar",metric:"documents",group_by:"user",top_n:10},
-                {id:"trend",title:__("Monthly Creation Trend"),type:"line",metric:"documents",group_by:"month",top_n:0},
+                {id:"users",title:__("Top Users by Recorded Actions"),type:"bar",metric:"documents",group_by:"user",top_n:10},
+                {id:"trend",title:__("Monthly Action Trend"),type:"line",metric:"documents",group_by:"month",top_n:0},
             ];
         }
 
@@ -236,7 +236,7 @@
                 {fieldname:"title",label:__("Chart Title"),fieldtype:"Data",reqd:1,default:initial.title},
                 {fieldname:"type",label:__("Chart Type"),fieldtype:"Select",reqd:1,options:Object.values(typeLabels).map(label=>__(label)),default:__(typeLabels[initial.type])},
                 {fieldname:"metric",label:__("Measure"),fieldtype:"Select",reqd:1,options:Object.values(metricLabels).map(label=>__(label)),default:__(metricLabels[initial.metric])},
-                {fieldname:"group_by",label:__("Group By"),fieldtype:"Select",reqd:1,options:Object.values(groupLabels).map(label=>__(label)),default:__(groupLabels[initial.group_by]),description:__("Line charts: Documents Created by Day or Month. Stacked bars: Using vs Not Using. Pie/donut: transaction shares or overall adoption.")},
+                {fieldname:"group_by",label:__("Group By"),fieldtype:"Select",reqd:1,options:Object.values(groupLabels).map(label=>__(label)),default:__(groupLabels[initial.group_by]),description:__("Line charts: Recorded Actions by Day or Month. Stacked bars: Using vs Not Using. Pie/donut: transaction shares or overall adoption.")},
                 {fieldname:"top_n",label:__("Display"),fieldtype:"Select",options:[__("Top 5"),__("Top 10"),__("All")],default:initial.top_n ? __(`Top ${initial.top_n}`) : __("All")},
             ],primary_action_label:__("Apply Chart"),primary_action:values=>{
                 const key = (map,value)=>Object.keys(map).find(key=>__(map[key]) === value);
@@ -268,7 +268,7 @@
         }
 
         update(scope) {
-            const key = JSON.stringify([scope.data_version,scope.date_from,scope.date_to,scope.selections]);
+            const key = JSON.stringify([scope.data_version,scope.date_from,scope.date_to,scope.action_type,scope.selections]);
             if (key === this.scope_key) return;
             this.scope_key = key;
             this.scope = scope;
@@ -298,7 +298,7 @@
                         if (!this.trends.has(interval)) {
                             const request = scope.rows.length
                                 ? frappe.call({method:API+"get_creation_trend",args:{date_from:scope.date_from,date_to:scope.date_to,
-                                    doctypes:JSON.stringify(scope.doctypes),users:JSON.stringify(scope.rows.map(row => row.user)),interval}}).then(response=>response.message)
+                                    doctypes:JSON.stringify(scope.doctypes),users:JSON.stringify(scope.rows.map(row => row.user)),interval,action_type:scope.action_type || 'created'}}).then(response=>response.message)
                                 : Promise.resolve({labels: [], values: []});
                             this.trends.set(interval,request);
                             request.catch(()=>{ if (this.trends.get(interval) === request) this.trends.delete(interval); });

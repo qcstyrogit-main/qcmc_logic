@@ -602,6 +602,7 @@ after_migrate = [
 # include js, css files in header of desk.html
 # app_include_css = "/assets/qcmc_logic/css/qcmc_logic.css"
 app_include_js = [
+    "/assets/qcmc_logic/js/desk_presence.js",
     "/assets/qcmc_logic/js/transaction_cancellation.js?v=3",
     "/assets/qcmc_logic/js/process_card_workbench_cache.js?v=20261110-2",
     "/assets/qcmc_logic/js/dynamic_reorder.js?v=20261126-v11",

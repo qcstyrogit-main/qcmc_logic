@@ -58,7 +58,7 @@ async function main() {
     assert.match(mainNode.value, /MANAGEMENT INTELLIGENCE/, "Management reporting heading is present");
     assert.match(mainNode.value, /utd-insights-host/, "Executive observations have a dedicated section");
     assert.deepEqual(controls.map(control => control.df.label),
-        ["Date From", "Date To", "Modules", "Displayed DocTypes", "Displayed Users", "Activity View"]);
+        ["Date From", "Date To", "Modules", "Displayed DocTypes", "Department", "Displayed Users", "Activity View", "Action Type"]);
     assert.ok(controls.every(control => control.parent.parent.name.endsWith(".utd-filters")),
         "Every filter is mounted in the visible dashboard filter container");
     assert.equal(constructed.date_from.get_value(), "2026-10-01");

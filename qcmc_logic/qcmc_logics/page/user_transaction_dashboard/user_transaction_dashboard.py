@@ -9,8 +9,9 @@ from frappe.query_builder.functions import Count, Date, Extract
 
 
 @frappe.whitelist()
-def get_data(date_from=None, date_to=None):
+def get_data(date_from=None, date_to=None, action_type="created"):
     frappe.only_for("System Manager")
+    action_type = _validate_action_type(action_type)
     start, end, stop = _date_bounds(date_from, date_to)
 
     doctype_records = _transaction_doctypes()
@@ -33,7 +34,7 @@ def get_data(date_from=None, date_to=None):
             continue
         monitored = bool(user.enabled and user.user_type == "System User")
         can_create = []
-        if monitored and doctypes:
+        if monitored and doctypes and action_type == "created":
             # DocType-level Create access depends on effective roles. Evaluate
             # each role set once; Administrator has an explicit Frappe bypass.
             role_key = (user.name == "Administrator", tuple(sorted(frappe.get_roles(user.name))))
@@ -54,8 +55,29 @@ def get_data(date_from=None, date_to=None):
             "counts": dict.fromkeys(doctypes, 0),
             "total": 0,
         }
+    if action_type != "created":
+        action_permissions = {}
+        metas = {dt: frappe.get_meta(dt) for dt in doctypes}
+        permission_types = {"edited": ("write",), "submitted": ("submit",),
+                            "cancelled": ("cancel",), "workflow": ("write", "submit", "cancel"),
+                            "all": ("create", "write", "submit", "cancel")}[action_type]
+        for row in rows.values():
+            row["can_act"] = []
+            if row["monitored"]:
+                key = (row["user"] == "Administrator", tuple(sorted(frappe.get_roles(row["user"]))))
+                if key not in action_permissions:
+                    roles = set(key[1])
+                    action_permissions[key] = list(doctypes) if key[0] else [
+                        dt for dt, meta in metas.items()
+                        if any(
+                            perm.role in roles and not perm.permlevel
+                            and any(perm.get(p) for p in permission_types)
+                            for perm in meta.permissions
+                        )
+                    ]
+                row["can_act"] = action_permissions[key]
     totals = dict.fromkeys(doctypes, 0)
-    for doctype in doctypes:
+    for doctype in (doctypes if action_type in ("created", "all") else []):
         table = frappe.qb.DocType(doctype)
         activity = (
             frappe.qb.from_(table)
@@ -83,6 +105,20 @@ def get_data(date_from=None, date_to=None):
             row["counts"][doctype] = entry.count
             row["total"] += entry.count
             totals[doctype] += entry.count
+    if action_type != "created":
+        for dt, actor, timestamp, kind in _audit_events(start, stop, doctypes):
+            if actor in excluded_users or (action_type != "all" and kind != action_type):
+                continue
+            if actor not in rows:
+                rows[actor] = {
+                    "user": actor, "employee_name": actor or _("Unknown User"), "department": "",
+                    "enabled": False, "user_type": None, "monitored": False,
+                    "can_create": [], "can_act": [], "counts": dict.fromkeys(doctypes, 0), "total": 0,
+                }
+            row = rows[actor]
+            row["counts"][dt] += 1
+            row["total"] += 1
+            totals[dt] += 1
     ordered_rows = sorted(rows.values(), key=lambda row: (row["employee_name"].casefold(), row["user"]))
     total = sum(totals.values())
     return {
@@ -96,6 +132,135 @@ def get_data(date_from=None, date_to=None):
             "active_doctypes": sum(bool(value) for value in totals.values()),
         },
     }
+
+
+# A short-lived, session-scoped Desk heartbeat. Never persist input or page content.
+_LIVE_TTL = 90
+_LIVE_PREFIX = "qcmc:desk-presence:"
+
+
+@frappe.whitelist(methods=["POST"])
+def desk_presence_heartbeat():
+    user = frappe.session.user
+    if user == "Guest":
+        frappe.throw(_("Not permitted"), frappe.PermissionError)
+    enabled, user_type = frappe.get_cached_value("User", user, ["enabled", "user_type"])
+    if not enabled or user_type != "System User":
+        return
+    from time import time
+
+    # Only the authenticated session can update its own presence.
+    key = _LIVE_PREFIX + frappe.session.sid
+    now = int(time())
+    previous = frappe.cache.get_value(key)
+    if previous is None or now - previous >= 20:
+        frappe.cache.set_value(key, now, expires_in_sec=_LIVE_TTL)
+
+
+@frappe.whitelist()
+def get_live_activity():
+    frappe.only_for("System Manager")
+    from datetime import UTC, datetime
+    from time import time
+    from frappe.sessions import get_expired_threshold
+
+    excluded = _lms_only_users()
+    users = {
+        row.name: row for row in frappe.get_all(
+            "User", filters={"enabled": 1, "user_type": "System User"},
+            fields=["name", "full_name"], order_by="full_name, name"
+        ) if row.name not in excluded and row.name != "Guest"
+    }
+    result = {
+        name: {"user": name, "name": row.full_name or name, "status": "offline"}
+        for name, row in users.items()
+    }
+    now = int(time())
+    if users:
+        sessions = frappe.qb.DocType("Sessions")
+        records = (
+            frappe.qb.from_(sessions)
+            .select(sessions.user, sessions.sid, sessions.sessiondata)
+            .where(sessions.user.isin(list(users)))
+            .where(sessions.lastupdate > get_expired_threshold())
+        ).run(as_dict=True)
+        for record in records:
+            # Honor hard session expiry as well as the native inactivity cutoff.
+            data = frappe.parse_json(record.sessiondata or "{}")
+            if data.get("session_end") and datetime.now(UTC) > datetime.fromisoformat(data["session_end"]):
+                continue
+            row = result[record.user]
+            if row["status"] == "offline":
+                row["status"] = "signed_in"
+            seen = frappe.cache.get_value(_LIVE_PREFIX + record.sid)
+            if isinstance(seen, int) and 0 <= now - seen < _LIVE_TTL:
+                row["status"] = "active"
+                row["last_seen_seconds"] = min(row.get("last_seen_seconds", _LIVE_TTL), now - seen)
+    return {"users": list(result.values()), "heartbeat_ttl": _LIVE_TTL}
+
+
+_ACTION_TYPES = ("all", "created", "edited", "submitted", "cancelled", "workflow")
+
+
+def _validate_action_type(action_type):
+    if action_type not in _ACTION_TYPES:
+        frappe.throw(_("Invalid action type."))
+    return action_type
+
+
+def _version_action(raw):
+    """Classify a native Version once; never infer an actor from modified_by."""
+    import json
+    try:
+        data = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    changes = [c for c in (data.get("changed") or []) if isinstance(c, (list, tuple)) and len(c) >= 3]
+    # An amendment/rename comparison is not an ordinary edit of the same document.
+    if any(c[0] == "name" for c in changes):
+        return None
+    for field, old, new, *_ in changes:
+        if field == "docstatus":
+            if str(old) == "0" and str(new) == "1":
+                return "submitted"
+            if str(old) == "1" and str(new) == "2":
+                return "cancelled"
+    if changes or any(data.get(key) for key in ("added", "removed", "row_changed")):
+        return "edited"
+    return None
+
+
+def _audit_events(start, stop, doctypes, users=None):
+    """Stream existing native audit evidence in bounded batches."""
+    if not doctypes or users == []:
+        return
+    for source, field, extra in (
+        ("Version", "ref_doctype", {}),
+        ("Comment", "reference_doctype", {"comment_type": "Workflow"}),
+    ):
+        filters = {field: ["in", doctypes], **extra}
+        if users is not None:
+            filters["owner"] = ["in", users]
+        cursor = None
+        fields = ["name", "owner", "creation", field] + (["data"] if source == "Version" else [])
+        while True:
+            query_filters = [[source, "creation", ">=", start], [source, "creation", "<", stop]]
+            query_filters.extend([source, key, value[0], value[1]] if isinstance(value, list)
+                                 else [source, key, "=", value] for key, value in filters.items())
+            if cursor is not None:
+                query_filters.append([source, "name", ">", cursor])
+            batch = frappe.get_all(source, filters=query_filters, fields=fields, order_by="name asc", limit_page_length=1000)
+            if not batch:
+                break
+            for entry in batch:
+                kind = _version_action(entry.data) if source == "Version" else "workflow"
+                if kind and entry.owner:
+                    yield entry[field], entry.owner, entry.creation, kind
+            cursor = batch[-1].name
+            if len(batch) < 1000:
+                break
 
 
 def _lms_only_users():
@@ -150,8 +315,9 @@ def _string_selection(value, limit):
 
 
 @frappe.whitelist()
-def get_creation_trend(date_from=None, date_to=None, doctypes=None, users=None, interval="month"):
+def get_creation_trend(date_from=None, date_to=None, doctypes=None, users=None, interval="month", action_type="created"):
     frappe.only_for("System Manager")
+    action_type = _validate_action_type(action_type)
     start, end, stop = _date_bounds(date_from, date_to)
     if interval not in ("day", "month"):
         frappe.throw(_("Choose Day or Month for creation trends."))
@@ -171,7 +337,7 @@ def get_creation_trend(date_from=None, date_to=None, doctypes=None, users=None, 
         labels = [f"{(first + offset) // 12:04d}-{(first + offset) % 12 + 1:02d}" for offset in range(months)]
     values = dict.fromkeys(labels, 0)
     excluded_users = sorted(_lms_only_users())
-    for dt in selected:
+    for dt in (selected if action_type in ("created", "all") else []):
         table = frappe.qb.DocType(dt)
         query = frappe.qb.from_(table).where(table.creation >= start).where(table.creation < stop)
         if owners:
@@ -187,6 +353,13 @@ def get_creation_trend(date_from=None, date_to=None, doctypes=None, users=None, 
         for row in query.run(as_dict=True):
             key = str(row.bucket) if interval == "day" else f"{row.year:04d}-{row.month:02d}"
             values[key] += row.count
+    if action_type != "created":
+        for dt, actor, timestamp, kind in _audit_events(start, stop, selected, owners):
+            if actor in excluded_users or (action_type != "all" and action_type != kind):
+                continue
+            key = timestamp.strftime("%Y-%m-%d" if interval == "day" else "%Y-%m")
+            if key in values:
+                values[key] += 1
     return {"labels": labels, "values": list(values.values())}
 
 
