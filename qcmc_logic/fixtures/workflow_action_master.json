@@ -350,6 +350,18 @@
  {
   "docstatus": 0,
   "doctype": "Workflow Action Master",
+  "name": "Submit for MC Maintenance Approval",
+  "workflow_action_name": "Submit for MC Maintenance Approval"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Workflow Action Master",
+  "name": "Submit for MC PPIC Approval",
+  "workflow_action_name": "Submit for MC PPIC Approval"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Workflow Action Master",
   "name": "Submit for MIS Approval",
   "workflow_action_name": "Submit for MIS Approval"
  },
@@ -436,15 +448,5 @@
   "doctype": "Workflow Action Master",
   "name": "Transfer",
   "workflow_action_name": "Transfer"
- },
- {
-  "doctype": "Workflow Action Master",
-  "name": "Submit for MC PPIC Approval",
-  "workflow_action_name": "Submit for MC PPIC Approval"
- },
- {
-  "doctype": "Workflow Action Master",
-  "name": "Submit for MC Maintenance Approval",
-  "workflow_action_name": "Submit for MC Maintenance Approval"
  }
 ]

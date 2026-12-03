@@ -28,7 +28,7 @@
  "fields": [
   {"columns": 2, "fieldname": "machine", "fieldtype": "Link", "in_list_view": 1, "label": "Machine", "options": "Workstation", "reqd": 1},
   {"columns": 2, "fieldname": "plan_date", "fieldtype": "Date", "in_list_view": 1, "label": "Plan Date", "reqd": 1},
-  {"columns": 2, "fieldname": "product_code", "fieldtype": "Link", "in_list_view": 1, "label": "Prodcode", "options": "Item", "reqd": 1},
+  {"columns": 2, "fieldname": "product_code", "fieldtype": "Data", "in_list_view": 1, "label": "Prodcode", "reqd": 1},
   {"columns": 3, "fieldname": "product_description", "fieldtype": "Data", "in_list_view": 1, "label": "Proddesc", "read_only": 1},
   {"columns": 1, "fieldname": "cavs", "fieldtype": "Int", "in_list_view": 1, "label": "Cavs", "read_only": 1},
   {"columns": 1, "default": "24", "fieldname": "paid_hrs", "fieldtype": "Float", "in_list_view": 1, "label": "PaidHrs", "precision": "2"},

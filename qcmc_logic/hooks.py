@@ -676,6 +676,7 @@ jinja = {
     "methods": [
         "qcmc_logic.api.hmo_print.get_hmo_plan_year_history",
         "qcmc_logic.customs.sales_order_print.get_sales_order_slip_items",
+        "qcmc_logic.customs.weekly_production_plan_print.get_weekly_production_plan_print_rows",
         "qcmc_logic.wts_barcode.get_wts_code128_svg",
         "qcmc_logic.wts_qr.get_wts_qr_svg",
     ],

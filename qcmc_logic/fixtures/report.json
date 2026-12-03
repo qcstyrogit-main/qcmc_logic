@@ -1158,7 +1158,7 @@
   "javascript": null,
   "json": null,
   "letter_head": null,
-  "module": "Stock",
+  "module": null,
   "name": "Booklet Monitoring Report",
   "prepared_report": 0,
   "query": null,
@@ -5778,9 +5778,37 @@
   "name": "Reorder Analysis",
   "prepared_report": 0,
   "query": null,
-  "ref_doctype": "Reorder Calculation History",
+  "ref_doctype": "Reorder Policy Mapping",
   "reference_report": null,
   "report_name": "Reorder Analysis",
+  "report_script": null,
+  "report_type": "Script Report",
+  "roles": [
+   {
+    "role": "System Manager"
+   }
+  ],
+  "timeout": 0
+ },
+ {
+  "add_total_row": 0,
+  "add_translate_data": 0,
+  "columns": [],
+  "disabled": 0,
+  "docstatus": 0,
+  "doctype": "Report",
+  "filters": [],
+  "is_standard": "Yes",
+  "javascript": null,
+  "json": null,
+  "letter_head": null,
+  "module": "QCMC Logics",
+  "name": "Replenishment Monitoring",
+  "prepared_report": 0,
+  "query": null,
+  "ref_doctype": "Reorder Policy Mapping",
+  "reference_report": null,
+  "report_name": "Replenishment Monitoring",
   "report_script": null,
   "report_type": "Script Report",
   "roles": [
@@ -5919,6 +5947,34 @@
    },
    {
     "role": "Quality Manager"
+   }
+  ],
+  "timeout": 0
+ },
+ {
+  "add_total_row": 0,
+  "add_translate_data": 0,
+  "columns": [],
+  "disabled": 0,
+  "docstatus": 0,
+  "doctype": "Report",
+  "filters": [],
+  "is_standard": "Yes",
+  "javascript": null,
+  "json": null,
+  "letter_head": null,
+  "module": "QCMC Logics",
+  "name": "SO DR Service Level",
+  "prepared_report": 0,
+  "query": null,
+  "ref_doctype": "Sales Order",
+  "reference_report": null,
+  "report_name": "SO DR Service Level",
+  "report_script": null,
+  "report_type": "Script Report",
+  "roles": [
+   {
+    "role": "System Manager"
    }
   ],
   "timeout": 0

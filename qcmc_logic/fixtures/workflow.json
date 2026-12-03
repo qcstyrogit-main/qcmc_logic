@@ -4046,6 +4046,20 @@
     "workflow_builder_id": null
    },
    {
+    "allow_edit": "RMFS_PR_MC",
+    "avoid_status_override": 0,
+    "doc_status": "0",
+    "evaluate_as_expression": 0,
+    "is_optional_state": 0,
+    "message": null,
+    "next_action_email_template": null,
+    "send_email": 0,
+    "state": "Draft",
+    "update_field": "workflow_state",
+    "update_value": "Draft",
+    "workflow_builder_id": null
+   },
+   {
     "allow_edit": "Plant Manager MC",
     "avoid_status_override": 0,
     "doc_status": "0",
@@ -4183,6 +4197,34 @@
     "state": "Pending PPIC Supervisor",
     "update_field": "workflow_state",
     "update_value": "Pending PPIC Supervisor",
+    "workflow_builder_id": null
+   },
+   {
+    "allow_edit": "MC PPIC Supervisor",
+    "avoid_status_override": 0,
+    "doc_status": "0",
+    "evaluate_as_expression": 0,
+    "is_optional_state": 0,
+    "message": null,
+    "next_action_email_template": null,
+    "send_email": 0,
+    "state": "Pending MC PPIC Supervisor",
+    "update_field": "workflow_state",
+    "update_value": "Pending MC PPIC Supervisor",
+    "workflow_builder_id": null
+   },
+   {
+    "allow_edit": "MC Maintenance Head",
+    "avoid_status_override": 0,
+    "doc_status": "0",
+    "evaluate_as_expression": 0,
+    "is_optional_state": 0,
+    "message": null,
+    "next_action_email_template": null,
+    "send_email": 0,
+    "state": "Pending MC Maintenance Head Approval",
+    "update_field": "workflow_state",
+    "update_value": "Pending MC Maintenance Head Approval",
     "workflow_builder_id": null
    },
    {
@@ -4366,48 +4408,6 @@
     "update_field": "workflow_state",
     "update_value": "Draft",
     "workflow_builder_id": null
-   },
-   {
-    "allow_edit": "RMFS_PR_MC",
-    "avoid_status_override": 0,
-    "doc_status": "0",
-    "evaluate_as_expression": 0,
-    "is_optional_state": 0,
-    "message": null,
-    "next_action_email_template": null,
-    "send_email": 0,
-    "state": "Draft",
-    "update_field": "workflow_state",
-    "update_value": "Draft",
-    "workflow_builder_id": null
-   },
-   {
-    "allow_edit": "MC PPIC Supervisor",
-    "avoid_status_override": 0,
-    "doc_status": "0",
-    "evaluate_as_expression": 0,
-    "is_optional_state": 0,
-    "message": null,
-    "next_action_email_template": null,
-    "send_email": 0,
-    "state": "Pending MC PPIC Supervisor",
-    "update_field": "workflow_state",
-    "update_value": "Pending MC PPIC Supervisor",
-    "workflow_builder_id": null
-   },
-   {
-    "allow_edit": "MC Maintenance Head",
-    "avoid_status_override": 0,
-    "doc_status": "0",
-    "evaluate_as_expression": 0,
-    "is_optional_state": 0,
-    "message": null,
-    "next_action_email_template": null,
-    "send_email": 0,
-    "state": "Pending MC Maintenance Head Approval",
-    "update_field": "workflow_state",
-    "update_value": "Pending MC Maintenance Head Approval",
-    "workflow_builder_id": null
    }
   ],
   "transitions": [
@@ -4430,6 +4430,61 @@
     "next_state": "Pending Network Admin Evaluation",
     "send_email_to_creator": 0,
     "state": "Pending MC PM Approval",
+    "transition_tasks": null,
+    "workflow_builder_id": null
+   },
+   {
+    "action": "Approve",
+    "allow_self_approval": 1,
+    "allowed": "MC PPIC Supervisor",
+    "condition": "(doc.material_request_type == 'Purchase' and doc.custom_pr_mc_rmfs_creator == 1 and doc.company != 'QC Styropackaging Corporation' and not (doc.custom_pr_provincial_creator == 1 and doc.custom_request_type in ('MIS', 'Office Supplies & Equipment', 'Motorpool')))",
+    "next_state": "Pending MC PM Approval",
+    "send_email_to_creator": 0,
+    "state": "Pending MC PPIC Supervisor",
+    "transition_tasks": null,
+    "workflow_builder_id": null
+   },
+   {
+    "action": "Submit for MC PPIC Approval",
+    "allow_self_approval": 1,
+    "allowed": "RMFS_PR_MC",
+    "condition": "(doc.material_request_type == 'Purchase' and doc.custom_pr_mc_rmfs_creator == 1 and doc.company != 'QC Styropackaging Corporation' and not (doc.custom_pr_provincial_creator == 1 and doc.custom_request_type in ('MIS', 'Office Supplies & Equipment', 'Motorpool'))) and doc.owner == frappe.session.user",
+    "next_state": "Pending MC PPIC Supervisor",
+    "send_email_to_creator": 0,
+    "state": "Draft",
+    "transition_tasks": null,
+    "workflow_builder_id": null
+   },
+   {
+    "action": "Cancel",
+    "allow_self_approval": 1,
+    "allowed": "MC PPIC Supervisor",
+    "condition": "(doc.material_request_type == 'Purchase' and doc.custom_pr_mc_rmfs_creator == 1 and doc.company != 'QC Styropackaging Corporation' and not (doc.custom_pr_provincial_creator == 1 and doc.custom_request_type in ('MIS', 'Office Supplies & Equipment', 'Motorpool')))",
+    "next_state": "Cancelled Before Submission",
+    "send_email_to_creator": 0,
+    "state": "Pending MC PPIC Supervisor",
+    "transition_tasks": null,
+    "workflow_builder_id": null
+   },
+   {
+    "action": "Approve",
+    "allow_self_approval": 1,
+    "allowed": "MC Maintenance Head",
+    "condition": "doc.material_request_type == 'Purchase' and doc.custom_pr_mc_maintenance_required == 1",
+    "next_state": "Pending MC PM Approval",
+    "send_email_to_creator": 0,
+    "state": "Pending MC Maintenance Head Approval",
+    "transition_tasks": null,
+    "workflow_builder_id": null
+   },
+   {
+    "action": "Cancel",
+    "allow_self_approval": 1,
+    "allowed": "MC Maintenance Head",
+    "condition": "doc.material_request_type == 'Purchase' and doc.custom_pr_mc_maintenance_required == 1",
+    "next_state": "Cancelled Before Submission",
+    "send_email_to_creator": 0,
+    "state": "Pending MC Maintenance Head Approval",
     "transition_tasks": null,
     "workflow_builder_id": null
    },
@@ -4892,61 +4947,6 @@
     "next_state": "Pending Logistics Manager Approval",
     "send_email_to_creator": 0,
     "state": "Draft",
-    "transition_tasks": null,
-    "workflow_builder_id": null
-   },
-   {
-    "action": "Submit for MC PPIC Approval",
-    "allow_self_approval": 1,
-    "allowed": "RMFS_PR_MC",
-    "condition": "(doc.material_request_type == 'Purchase' and doc.custom_pr_mc_rmfs_creator == 1 and doc.company != 'QC Styropackaging Corporation' and not (doc.custom_pr_provincial_creator == 1 and doc.custom_request_type in ('MIS', 'Office Supplies & Equipment', 'Motorpool'))) and doc.owner == frappe.session.user",
-    "next_state": "Pending MC PPIC Supervisor",
-    "send_email_to_creator": 0,
-    "state": "Draft",
-    "transition_tasks": null,
-    "workflow_builder_id": null
-   },
-   {
-    "action": "Approve",
-    "allow_self_approval": 1,
-    "allowed": "MC PPIC Supervisor",
-    "condition": "(doc.material_request_type == 'Purchase' and doc.custom_pr_mc_rmfs_creator == 1 and doc.company != 'QC Styropackaging Corporation' and not (doc.custom_pr_provincial_creator == 1 and doc.custom_request_type in ('MIS', 'Office Supplies & Equipment', 'Motorpool')))",
-    "next_state": "Pending MC PM Approval",
-    "send_email_to_creator": 0,
-    "state": "Pending MC PPIC Supervisor",
-    "transition_tasks": null,
-    "workflow_builder_id": null
-   },
-   {
-    "action": "Cancel",
-    "allow_self_approval": 1,
-    "allowed": "MC PPIC Supervisor",
-    "condition": "(doc.material_request_type == 'Purchase' and doc.custom_pr_mc_rmfs_creator == 1 and doc.company != 'QC Styropackaging Corporation' and not (doc.custom_pr_provincial_creator == 1 and doc.custom_request_type in ('MIS', 'Office Supplies & Equipment', 'Motorpool')))",
-    "next_state": "Cancelled Before Submission",
-    "send_email_to_creator": 0,
-    "state": "Pending MC PPIC Supervisor",
-    "transition_tasks": null,
-    "workflow_builder_id": null
-   },
-   {
-    "action": "Approve",
-    "allow_self_approval": 1,
-    "allowed": "MC Maintenance Head",
-    "condition": "doc.material_request_type == 'Purchase' and doc.custom_pr_mc_maintenance_required == 1",
-    "next_state": "Pending MC PM Approval",
-    "send_email_to_creator": 0,
-    "state": "Pending MC Maintenance Head Approval",
-    "transition_tasks": null,
-    "workflow_builder_id": null
-   },
-   {
-    "action": "Cancel",
-    "allow_self_approval": 1,
-    "allowed": "MC Maintenance Head",
-    "condition": "doc.material_request_type == 'Purchase' and doc.custom_pr_mc_maintenance_required == 1",
-    "next_state": "Cancelled Before Submission",
-    "send_email_to_creator": 0,
-    "state": "Pending MC Maintenance Head Approval",
     "transition_tasks": null,
     "workflow_builder_id": null
    }
