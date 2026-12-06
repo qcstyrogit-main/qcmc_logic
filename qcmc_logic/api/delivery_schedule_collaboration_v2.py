@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation
 
 import frappe
 from frappe import _
+from qcmc_logic.api.sales_order_delivery_eligibility import SCHEDULABLE_SO_TYPES, schedulable_so_types_sql
 from frappe.utils import flt, now_datetime
 
 _SALES_ROLE = "Sales Coordinator"
@@ -71,8 +72,8 @@ def _load_locked(schedule, expected_modified, department):
     if so.docstatus != 1 or so.get("is_return"):
         frappe.throw(_("Only active submitted Sales Orders are available for schedule collaboration."))
     from qcmc_logic.api.sales_order_delivery_eligibility import is_open_sales_order_for_delivery
-    if not is_open_sales_order_for_delivery(so) or so.custom_so_type not in ("REGULAR",):
-        frappe.throw(_("Only open, eligible FOB Sales Orders are available for schedule collaboration."))
+    if not is_open_sales_order_for_delivery(so) or so.custom_so_type not in SCHEDULABLE_SO_TYPES:
+        frappe.throw(_("Only open, eligible Sales Orders are available for schedule collaboration."))
     item = next((i for i in so.items if i.name == source.sales_order_item), None)
     if not item:
         frappe.throw(_("Original Sales Order Item could not be found."))
@@ -646,7 +647,7 @@ def get_schedule_rows(company, delivery_date=None, warehouse=None, limit=500, in
         "so.company = %s",
         "so.docstatus = 1",
         "so.status IN ('To Deliver and Bill', 'To Deliver', 'To Bill')",
-        "so.custom_so_type = 'REGULAR'",
+        "so.custom_so_type IN (" + schedulable_so_types_sql() + ")",
         "s.endorsement_status = 'Endorsed'",
     ]
     values = [company]
@@ -691,7 +692,7 @@ def get_schedule_rows(company, delivery_date=None, warehouse=None, limit=500, in
         so = so_cache[row.sales_order]
         from qcmc_logic.api.sales_order_delivery_eligibility import is_open_sales_order_for_delivery
         if (so.company != company or not is_open_sales_order_for_delivery(so)
-            or so.custom_so_type not in ("REGULAR",)
+            or so.custom_so_type not in SCHEDULABLE_SO_TYPES
             ):
             continue
         if not frappe.has_permission("Sales Order", "read", doc=so):
@@ -854,13 +855,14 @@ def _unscheduled_item_rows(company, delivery_date, warehouse, include_overdue, l
     candidates = frappe.db.sql("""
         SELECT i.name, i.parent FROM `tabSales Order Item` i
         JOIN `tabSales Order` so ON so.name = i.parent
-        WHERE so.company = %(company)s AND so.docstatus = 1 AND so.custom_so_type = 'REGULAR'
+        WHERE so.company = %(company)s AND so.docstatus = 1 AND so.custom_so_type IN ({so_types})
         AND so.status IN ('To Deliver and Bill', 'To Deliver', 'To Bill')
         AND i.delivery_date """ + operator + """ %(date)s
         AND (%(warehouse)s = '' OR i.warehouse = %(warehouse)s)
         AND NOT EXISTS (SELECT 1 FROM `tabSO Delivery Schedule` s WHERE s.sales_order_item = i.name)
         ORDER BY i.delivery_date, i.name LIMIT %(limit)s
-    """, dict(company=company, date=delivery_date, warehouse=warehouse or "", limit=limit), as_dict=True)
+    """.format(so_types=schedulable_so_types_sql()),
+        dict(company=company, date=delivery_date, warehouse=warehouse or "", limit=limit), as_dict=True)
     result = []
     for candidate in candidates:
         so = frappe.get_doc("Sales Order", candidate.parent)
@@ -905,8 +907,8 @@ def _initialize_unscheduled_item(item_name, expected_modified):
     if not frappe.has_permission("Company", "read", so.company):
         frappe.throw(_("Company read access is required."), frappe.PermissionError)
     _validate_scope(so, item, "Logistics", transact=True)
-    if not is_open_sales_order_for_delivery(so) or so.custom_so_type != "REGULAR":
-        frappe.throw(_("Only approved open Regular Sales Orders can be scheduled."))
+    if not is_open_sales_order_for_delivery(so) or so.custom_so_type not in SCHEDULABLE_SO_TYPES:
+        frappe.throw(_("Only approved open eligible Sales Orders can be scheduled."))
     if (str(so.modified) != str(expected_modified)
         or frappe.db.exists("SO Delivery Schedule", {"sales_order_item": item_name})):
         frappe.throw(_("Schedule changed. Refresh before trying again."), frappe.TimestampMismatchError)

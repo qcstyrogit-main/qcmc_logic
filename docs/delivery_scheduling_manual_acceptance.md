@@ -35,7 +35,7 @@ Use the verified development site `http://erp.qcstyro.local:8000`. Use existing 
 ## Additional current acceptance
 
 - Approved Regular SO with no schedules appears by the SO Item delivery date. Merely viewing it creates no schedule. Logistics confirmation creates one baseline. A full date transfer preserves the original promise and creates a zero-original destination. Retry and concurrent attempts cannot duplicate it.
-- FOB, FOB-DIRECT, LOCAL, drafts, closed, canceled, and otherwise ineligible orders remain outside the workbench.
+- REGULAR, FOB, and FOB-DIRECT approved open orders are eligible; LOCAL, drafts, closed, canceled, and otherwise ineligible orders remain outside the workbench.
 - A selected Logistics reason is sufficient with empty free-text remarks. Good to go disables transfer fields. Quantity reasons disable date transfer. Next Delivery Date and Off Route move the full eligible quantity.
 - Logistics autosave shows Saving, Saved, or failure. Tab between fields and edit two rows while requests are in flight. Verify focus and unsaved values survive. Verify stale concurrent writes fail clearly.
 - Fully allocated items disable Add and Remove in the SO editor. Past rows are read-only there. Future eligible rows remain editable. Verify discard warning, per-item plus action, same-date merged remarks, and quantity limits.

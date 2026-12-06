@@ -1,6 +1,12 @@
 """Shared ERPNext Sales Order eligibility for operational delivery scheduling."""
 
 OPEN_DELIVERY_STATUSES = ("To Deliver and Bill", "To Deliver", "To Bill")
+SCHEDULABLE_SO_TYPES = ("REGULAR", "FOB", "FOB-DIRECT")
+
+
+def schedulable_so_types_sql():
+	"""Static SQL values for the supported Sales Order types."""
+	return "'REGULAR', 'FOB', 'FOB-DIRECT'"
 
 
 def is_open_sales_order_for_delivery(so):

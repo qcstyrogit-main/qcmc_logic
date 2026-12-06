@@ -6,6 +6,7 @@ queries and actions are owned by this API/service module.
 
 import frappe
 from frappe import _
+from qcmc_logic.api.sales_order_delivery_eligibility import SCHEDULABLE_SO_TYPES, schedulable_so_types_sql
 
 from qcmc_logic.customs.territory_access_permissions import (
 	get_user_allowed_territories,
@@ -79,13 +80,13 @@ def execute(filters=None):
 			GROUP BY dni.custom_so_delivery_schedule
 		) submitted ON submitted.schedule = s.name
 		WHERE so.docstatus = 1 AND so.status IN ('To Deliver and Bill', 'To Deliver', 'To Bill')
-			AND so.custom_so_type = 'REGULAR'
+			AND so.custom_so_type IN ({so_types})
 			AND IFNULL(wh.custom_is_province, 0) = 0
 			AND GREATEST(soi.qty - soi.delivered_qty, 0) > 0
 			AND s.delivery_date {date_operator} %(delivery_date)s
 			AND {conditions}
 		ORDER BY s.delivery_date, so.name, soi.idx, s.name
-	""".format(conditions=" AND ".join(conditions), date_operator=date_operator), values, as_dict=True)
+	""".format(conditions=" AND ".join(conditions), date_operator=date_operator, so_types=schedulable_so_types_sql()), values, as_dict=True)
 	rows = [row for row in rows if row.history_status != "Verified" or row.available_qty > 0]
 	rows.sort(key=lambda row: (str(row.available_from), row.sales_order, row.schedule_id))
 	return columns, rows, _("{0} eligible schedule(s) found.").format(len(rows)), None, _build_scheduling_kpis(rows, filters)
@@ -254,7 +255,7 @@ def _validate_sales_order(so, selected_details):
 	from qcmc_logic.api.sales_order_delivery_eligibility import is_open_sales_order_for_delivery
 	if not is_open_sales_order_for_delivery(so):
 		frappe.throw(_("Sales Order {0} is not open for delivery.").format(so.name))
-	if so.custom_so_type not in ("REGULAR",):
+	if so.custom_so_type not in SCHEDULABLE_SO_TYPES:
 		frappe.throw(_("Sales Order {0} has an unsupported SO Type.").format(so.name))
 	items = {item.name: item for item in so.items}
 	available_qty = {}

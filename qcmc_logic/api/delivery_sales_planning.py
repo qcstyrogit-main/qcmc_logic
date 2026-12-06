@@ -5,7 +5,7 @@ from frappe import _
 from frappe.utils import getdate, now_datetime, today, flt
 from qcmc_logic.api import delivery_schedule_service as service
 from qcmc_logic.api import delivery_schedule_collaboration_v2 as collaboration
-from qcmc_logic.api.sales_order_delivery_eligibility import is_open_sales_order_for_delivery
+from qcmc_logic.api.sales_order_delivery_eligibility import SCHEDULABLE_SO_TYPES, is_open_sales_order_for_delivery
 
 
 def require_endorsed(row):
@@ -40,8 +40,8 @@ def _check_scope(so, item, transact=False):
     so.check_permission("read")
     if not frappe.has_permission("Company", "read", so.company):
         frappe.throw(_("Company access is required."), frappe.PermissionError)
-    if not is_open_sales_order_for_delivery(so) or so.custom_so_type != "REGULAR":
-        frappe.throw(_("Only approved open Regular Sales Orders can be planned."))
+    if not is_open_sales_order_for_delivery(so) or so.custom_so_type not in SCHEDULABLE_SO_TYPES:
+        frappe.throw(_("Only approved open eligible Sales Orders can be planned."))
     if (not item.warehouse or item.get("delivered_by_supplier")
             or frappe.db.get_value("Warehouse", item.warehouse, "company") != so.company
             or frappe.db.get_value("Warehouse", item.warehouse, "custom_is_province")):
@@ -78,7 +78,7 @@ def get_rows(company, delivery_date=None, warehouse=None, customer=None, include
         frappe.throw(_("Warehouse does not belong to company."))
     target = getdate(delivery_date or today())
     all_dates = str(include_future) in ("1", "True", "true")
-    filters = {"company": company, "docstatus": 1, "custom_so_type": "REGULAR",
+    filters = {"company": company, "docstatus": 1, "custom_so_type": ["in", SCHEDULABLE_SO_TYPES],
                "status": ["in", ["To Deliver and Bill", "To Deliver", "To Bill"]]}
     if customer:
         filters["customer"] = customer
