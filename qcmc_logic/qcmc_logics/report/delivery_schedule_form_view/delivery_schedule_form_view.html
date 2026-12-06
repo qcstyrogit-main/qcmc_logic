@@ -1,0 +1,29 @@
+<style>@page {size:A4 landscape;margin:7mm;} .c09 { color:#000; font:8pt/1.25 Arial,Helvetica,sans-serif; width:100%; }
+.c09 h3 { font-size:13pt; margin:0 0 3px; }
+.c09 .meta { margin-bottom:8px; }
+.c09 table { border-collapse:collapse; table-layout:fixed; width:100%; margin-bottom:6px; }
+.c09 th,.c09 td,.print-format .c09 th,.print-format .c09 td { border:1px solid #777; color:#000; background:#fff; padding:3px !important; vertical-align:top !important; text-align:left; overflow-wrap:break-word; word-wrap:break-word; white-space:pre-line; }
+.c09 th { font-weight:bold; }
+.c09 .num { text-align:right !important; }
+.c09 thead { display:table-header-group; }
+.c09 tr { page-break-inside:avoid; break-inside:avoid; }
+.c09 .note { font-size:7pt; margin-top:8px; }
+.c09 .group-head { font-weight:bold; page-break-after:avoid; }
+.c09 .handover td { height:28px; }
+ .c09 {font-size:7pt;} .c09 th {font-size:6.7pt;}</style>
+{%
+var esc = function(v) { return v === null || v === undefined ? "" : String(v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;"); };
+var qty = function(v) { return v === null || v === undefined || v === "" ? "" : Number(v).toLocaleString("en-US",{maximumFractionDigits:9}); };
+var rows = (data || []).filter(function(r){return r && r.sales_order && r.item_code;});
+%}
+<div class="c09"><h3>{%= esc(filters.company) %}</h3><h3>Delivery Schedule — Form View</h3>
+<div class="meta">Delivery Date: {%= esc(filters.delivery_date) %} &nbsp; Coordinator: {%= esc(filters.coordinator || "All") %}</div>
+<table><colgroup><col style="width:7%"><col style="width:6%"><col style="width:5%"><col style="width:4%"><col style="width:8%"><col style="width:10%"><col style="width:6%"><col style="width:10%"><col style="width:3%"><col style="width:5%"><col style="width:5%"><col style="width:5%"><col style="width:5%"><col style="width:7%"><col style="width:5%"><col style="width:5%"><col style="width:9%"></colgroup>
+<thead><tr><th>Coordinator</th><th>SO No.</th><th>SO Date</th><th>Cust Code</th><th>Customer Name</th><th>Delivery Address</th><th>Prod Code</th><th>Product Description</th><th>UOM</th><th>Del Date</th><th class="num">Order Qty</th><th class="num">Served Qty</th><th class="num">Committed Qty</th><th>Remarks</th><th>DR No.</th><th>SI No.</th><th>Special Instructions</th></tr></thead>
+<tbody>
+{% for(var i=0;i<rows.length;i++){var r=rows[i]; %}
+<tr><td>{%= esc(r.coordinator) %}</td><td>{%= esc(r.sales_order) %}</td><td>{%= esc(r.so_date) %}</td><td>{%= esc(r.customer) %}</td><td>{%= esc(r.customer_name) %}</td><td>{%= esc(r.delivery_address) %}</td><td>{%= esc(r.item_code) %}</td><td>{%= esc(r.item_name) %}</td><td>{%= esc(r.uom) %}</td><td>{%= esc(r.delivery_date) %}</td><td class="num">{%= esc(qty(r.order_qty)) %}</td><td class="num">{%= esc(qty(r.served_qty)) %}</td><td class="num">{%= esc(qty(r.committed_qty)) %}</td><td>{%= esc(r.remarks) %}</td><td>{%= esc(r.dr_numbers) %}</td><td>{%= esc(r.si_numbers) %}</td><td>{%= esc(r.special_instructions) %}</td></tr>
+{% } %}
+{% if(!rows.length){ %}<tr><td colspan="17">No schedules for the selected filters.</td></tr>{% } %}
+</tbody></table>
+<div class="note">Order Qty = current scheduled total; Served Qty = final Sales-confirmed quantity; Committed Qty = Logistics-confirmed quantity. Blank quantities are not confirmed. Cancelled DR/SI references are excluded. Quantities are in the displayed UOM.</div></div>

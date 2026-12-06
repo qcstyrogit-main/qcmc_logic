@@ -5,6 +5,7 @@ import hashlib
 
 import frappe
 from frappe import _
+from qcmc_logic.api.sales_order_delivery_eligibility import SCHEDULABLE_SO_TYPES
 from frappe.utils import flt, getdate
 
 DN_SCHEDULE_FIELD = "custom_so_delivery_schedule"
@@ -681,7 +682,7 @@ def _validate_form_schedule_eligibility(so, item):
 			frappe.throw(_("Submitted Sales Orders must remain open for delivery scheduling."))
 	else:
 		frappe.throw(_("Cancelled Sales Orders cannot be scheduled."))
-	if so.get("is_return") or so.custom_so_type not in ("REGULAR",):
+	if so.get("is_return") or so.custom_so_type not in SCHEDULABLE_SO_TYPES:
 		frappe.throw(_("This Sales Order type is not eligible for delivery scheduling."))
 	if not item.warehouse or frappe.db.get_value("Warehouse", item.warehouse, "custom_is_province"):
 		frappe.throw(_("Delivery scheduling requires an allowed non-provincial warehouse."))
@@ -724,7 +725,7 @@ def initialize_sales_order_delivery_schedules(sales_order):
 		from qcmc_logic.api.sales_order_delivery_eligibility import is_open_sales_order_for_delivery
 		if not is_open_sales_order_for_delivery(so):
 			frappe.throw(_("This Sales Order is not open for delivery scheduling."))
-	if so.custom_so_type not in ("REGULAR",):
+	if so.custom_so_type not in SCHEDULABLE_SO_TYPES:
 		frappe.throw(_("This Sales Order type is not eligible for delivery scheduling."))
 	_require_sales_access(so)
 	for item in so.items:
@@ -1134,8 +1135,8 @@ def create_draft_delivery_notes(schedule_quantities, expected_schedule_state):
 			if so.name != schedule.sales_order:
 				frappe.throw(_("Schedule Sales Order link is inconsistent."))
 			from qcmc_logic.api.sales_order_delivery_eligibility import is_open_sales_order_for_delivery
-			if not is_open_sales_order_for_delivery(so) or so.custom_so_type not in ("REGULAR",):
-				frappe.throw(_("Only eligible open FOB Sales Orders can proceed to Delivery Note."))
+			if not is_open_sales_order_for_delivery(so) or so.custom_so_type not in SCHEDULABLE_SO_TYPES:
+				frappe.throw(_("Only eligible open Sales Orders can proceed to Delivery Note."))
 			if not so_item.warehouse or frappe.db.get_value("Warehouse", so_item.warehouse, "custom_is_province"):
 				frappe.throw(_("Delivery Notes require an allowed non-provincial warehouse."))
 			from qcmc_logic.api.delivery_sales_planning import require_endorsed
@@ -1256,7 +1257,7 @@ def reconcile_delivered_quantity(schedule, delivery_note, dn_detail, actual_qty,
 	so.check_permission("read")
 	from qcmc_logic.api.sales_order_delivery_eligibility import is_open_sales_order_for_delivery
 	if (not is_open_sales_order_for_delivery(so)
-		or so.custom_so_type not in ("REGULAR",)):
+		or so.custom_so_type not in SCHEDULABLE_SO_TYPES):
 		frappe.throw(_("Only an active, eligible Sales Order can be reconciled."))
 	schedule_doc = frappe.get_doc("SO Delivery Schedule", schedule, for_update=True)
 	if str(schedule_doc.modified) != str(expected_modified):
@@ -1374,8 +1375,8 @@ def authorize_cancelled_schedule_replacement(schedule_name, delivery_date, reaso
 	so, so_item = _load_so_item(identity.sales_order_item, lock=True)
 	from qcmc_logic.api.sales_order_delivery_eligibility import is_open_sales_order_for_delivery
 	if (so.name != identity.sales_order or not is_open_sales_order_for_delivery(so)
-		or so.custom_so_type not in ("REGULAR",)):
-		frappe.throw(_("Only an open, eligible FOB Sales Order can authorize replacement demand."))
+		or so.custom_so_type not in SCHEDULABLE_SO_TYPES):
+		frappe.throw(_("Only an open, eligible Sales Order can authorize replacement demand."))
 	_require_sales_access(so, so_item, require_transact=True)
 
 	frappe.db.sql("SELECT name FROM `tabSO Delivery Schedule` WHERE name = %s FOR UPDATE", schedule_name)

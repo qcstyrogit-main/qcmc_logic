@@ -1,0 +1,62 @@
+<style>@page{size:A4 portrait;margin:10mm 5mm 9mm; @top-right {content:"Page " counter(page) " of " counter(pages);font:8pt Arial;color:#000;}} .c09{width:100%;color:#000;font-family:Arial,Helvetica,sans-serif;line-height:1.22;}
+.c09 table{border-collapse:collapse;width:100%;table-layout:fixed;}
+.c09 td,.c09 th,.print-format .c09 td,.print-format .c09 th{padding:1.5px 2px !important;border:0;background:white!important;color:black!important;vertical-align:top!important;white-space:pre-line;word-wrap:break-word;overflow-wrap:break-word;}
+.c09 thead{display:table-header-group;}
+.c09 tr{break-inside:avoid;page-break-inside:avoid;}
+.c09 .num{text-align:right!important;}
+.c09 .head{position:relative;margin-bottom:7px;}
+.c09 .stamp{float:right;text-align:left;font-weight:normal;line-height:1.5;}
+.c09 .title{font-weight:bold;margin:0 0 4px;}
+.c09 .sub{margin:0;}
+.c09 .empty{padding:12px!important;text-align:center;}
+.print-format .c09{margin:0!important;}
+
+.c09{font-size:8pt;} .c09 .head{font-size:10pt;margin-bottom:20px;} .c09 .stamp{font-size:9pt;}
+.c09 thead th{font-size:8pt;font-weight:normal;text-align:center;border:1px solid #000!important;vertical-align:middle!important;}
+.c09 .area td{padding-top:12px!important;padding-bottom:4px!important;font-weight:bold;}
+.c09 .area span{display:inline-block;width:46%;border-bottom:3px double #000;}
+.c09 .customer td{font-size:9pt;font-weight:bold;padding-top:7px!important;padding-bottom:4px!important;}
+.c09 .address td{font-size:9pt;padding-top:3px!important;padding-bottom:3px!important;}
+.c09 .customer,.c09 .area,.c09 .address{page-break-after:avoid;break-after:avoid;}
+.c09 .handover td{padding-top:4px!important;padding-bottom:4px!important;border-bottom:1px solid #000!important;}
+.c09 .dr-label{font-weight:bold;color:#e00000;white-space:pre-line;}
+.c09 .line{display:block;width:95%;height:10px;border-bottom:1px solid #000;}
+</style>
+{%
+var esc=function(v){return v===null||v===undefined?"":String(v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");};
+var raw=function(v){return v===null||v===undefined?"":String(v);};
+var qty=function(v,dec){return v===null||v===undefined||v===""?"":Number(v).toLocaleString("en-US",{minimumFractionDigits:dec,maximumFractionDigits:Math.max(dec,3)});};
+var date=function(v){var p=raw(v).split("T")[0].split("-");return p.length===3?Number(p[1])+"/"+Number(p[2])+"/"+p[0].slice(-2):raw(v);};
+var fullDate=function(v){var p=raw(v).split("-");if(p.length!==3)return raw(v);return new Date(Number(p[0]),Number(p[1])-1,Number(p[2])).toLocaleDateString("en-US",{weekday:"long",year:"numeric",month:"long",day:"numeric"});};
+var now=new Date();
+var stamp=now.toLocaleDateString("en-US");
+var clock=now.toLocaleTimeString("en-US");
+var rows=(data||[]).filter(function(r){return r&&r.sales_order&&r.item_code;}).slice();
+var area=function(r){return r.coordinator_name||r.coordinator;};
+var cmp=function(a,b){return raw(a).localeCompare(raw(b));};
+rows.sort(function(a,b){return cmp(area(a),area(b))||cmp(a.customer,b.customer)||cmp(a.sales_order,b.sales_order)||cmp(a.item_code,b.item_code);});
+var company=filters.company==="QC Styropackaging Corporation"?"Q.C. Styropackaging Corporation":filters.company;
+%}
+<div class="c09"><div class="head"><div class="stamp">{%= esc(stamp) %}<br>{%= esc(clock) %}</div><p class="title">{%= esc(filters.company==="QC Styropackaging Corporation"?"QCStyropackaging Corp.":filters.company) %}</p><p class="title">DELIVERY SCHEDULE</p><p class="title">As of : {%= esc(fullDate(filters.delivery_date)) %}</p></div>
+<table><colgroup><col style="width:10%"><col style="width:7%"><col style="width:12%"><col style="width:31%"><col style="width:5%"><col style="width:9%"><col style="width:9%"><col style="width:8.5%"><col style="width:8.5%"></colgroup>
+<thead><tr><th>SO No</th><th>SO Date</th><th>Product Code</th><th>Product Description</th><th>UOM</th><th>Committed<br>QTY</th><th>DR/SI given<br>to Logistics</th><th>DR/SI back<br>to Sales</th><th>DR/SI given<br>to C&amp;C</th></tr></thead>
+<tbody>
+{% for(var i=0;i<rows.length;i++){var r=rows[i];var p=i?rows[i-1]:null;var n=i+1<rows.length?rows[i+1]:null;
+var newArea=!p||area(p)!==area(r);
+var newCustomer=newArea||p.customer!==r.customer;
+var newOrder=newCustomer||p.sales_order!==r.sales_order;
+var last=!n||area(n)!==area(r)||n.customer!==r.customer||n.sales_order!==r.sales_order;
+if(newArea){ %}
+<tr class="area"><td colspan="9"><span>{%= esc(area(r)) %}</span></td></tr>
+{% } if(newCustomer){ %}
+<tr class="customer"><td>{%= esc(r.customer) %}</td><td colspan="8">{%= esc(r.customer_name) %}</td></tr>
+{% } if(newOrder){ %}
+<tr class="address"><td colspan="9">Deliver to: <b>{%= esc(r.delivery_address) %}</b>{% if(r.special_instructions){ %}<br>Special Instructions: <b>{%= esc(r.special_instructions) %}</b>{% } %}</td></tr>
+{% } %}
+<tr><td>{%= esc(r.sales_order) %}</td><td>{%= esc(date(r.so_date)) %}</td><td>{%= esc(r.item_code) %}</td><td>{%= esc(r.item_name) %}</td><td>{%= esc(r.uom) %}</td><td class="num">{%= esc(qty(r.committed_qty,0)) %}</td><td></td><td></td><td></td></tr>
+{% if(r.remarks){ %}<tr><td></td><td colspan="5">Remarks: {%= esc(r.remarks) %}</td><td></td><td></td><td></td></tr>{% } %}
+{% if(last){ var dr=[],si=[];for(var j=i;j>=0&&rows[j].sales_order===r.sales_order&&rows[j].customer===r.customer&&area(rows[j])===area(r);j--){[["dr_numbers",dr],["si_numbers",si]].forEach(function(pair){raw(rows[j][pair[0]]).split(",").forEach(function(v){v=v.trim();if(v&&pair[1].indexOf(v)===-1)pair[1].push(v);});});} %}
+<tr class="handover"><td colspan="6" style="text-align:right"><span class="dr-label">DR No/SI No : &nbsp; {%= esc(dr.join(", ")||"_") %} / {%= esc(si.join(", ")||"_") %}</span></td><td><span class="line"></span></td><td><span class="line"></span></td><td><span class="line"></span></td></tr>
+{% } } %}
+{% if(!rows.length){ %}<tr><td class="empty" colspan="9">No schedules for the selected filters.</td></tr>{% } %}
+</tbody></table></div>

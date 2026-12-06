@@ -66,6 +66,12 @@ class _CreateDeliveryNoteContext:
 
 
 class TestSalesOrderDeliveryScheduling(SiteFreeSchedulingTestCase):
+	def test_list_includes_regular_fob_and_fob_direct_types(self):
+		with patch.object(scheduling, "_apply_sales_coordinator_scope"):
+			scheduling.execute({"company": "Test Company", "delivery_date": "2026-12-07"})
+		query = frappe.db.sql.call_args.args[0]
+		self.assertIn("so.custom_so_type IN ('REGULAR', 'FOB', 'FOB-DIRECT')", query)
+
 	def test_rejects_user_without_sales_coordinator_role(self):
 		with (
 			patch.object(scheduling.frappe, "session", frappe._dict(user="other@example.com")),
