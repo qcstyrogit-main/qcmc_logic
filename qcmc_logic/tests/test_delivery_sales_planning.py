@@ -1,13 +1,35 @@
 """Focused tests for the Sales-owned endorsement transition."""
 from decimal import Decimal
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import frappe
 from qcmc_logic.api import delivery_sales_planning as planning
 from qcmc_logic.api import delivery_schedule_collaboration_v2 as collaboration
 
 
 class TestSalesPlanning(TestCase):
+    def test_candidate_query_scopes_before_pagination(self):
+        db = MagicMock()
+        db.sql.return_value = []
+        with (patch.object(collaboration, "_require_role"),
+              patch.object(planning.frappe, "has_permission", return_value=True),
+              patch.object(planning.frappe, "session", frappe._dict(user="Administrator")),
+              patch.object(planning.frappe, "get_all", return_value=[]),
+              patch.object(planning.frappe, "db", db),
+              patch.object(planning, "_apply_sales_coordinator_scope", side_effect=lambda conditions, values: (
+                  conditions.append("soi.warehouse IN %(allowed_warehouses)s"),
+                  values.update(allowed_warehouses=("WH-1",))
+              )),
+              patch.object(planning, "_planning_cutoff_date", return_value="2026-12-01")):
+            result = planning.get_rows("Company", "2026-12-09")
+        query, values = db.sql.call_args.args
+        self.assertIn("so.creation >= %(cutoff)s", query)
+        self.assertIn("soi.warehouse IN %(allowed_warehouses)s", query)
+        self.assertIn("ds.delivery_date <= %(target)s", query)
+        self.assertLess(query.index("soi.warehouse IN %(allowed_warehouses)s"), query.index("LIMIT 51"))
+        self.assertEqual(values["cutoff"], "2026-12-01")
+        self.assertEqual(result["rows"], [])
+
     def test_unendorsed_rows_cannot_enter_collaboration(self):
         for status in ("For Planning", "Returned", None):
             with self.subTest(status=status), patch.object(planning, "_", side_effect=lambda value: value), patch.object(frappe, "throw", side_effect=frappe.ValidationError):

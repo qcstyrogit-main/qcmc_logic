@@ -9,13 +9,18 @@ def get_data(filters=None):
 
 
 @frappe.whitelist(methods=["POST"])
+def save_manufacturing_details(delivery_note, expected_modified, details):
+	return delivery_note_printing.save_manufacturing_details(delivery_note, expected_modified, details)
+
+
+@frappe.whitelist(methods=["POST"])
 def assign_dr_number(delivery_note, dr_number):
 	return delivery_note_printing.assign_dr_number(delivery_note, dr_number)
 
 
 @frappe.whitelist(methods=["POST"])
-def create_sales_invoices(delivery_notes, invoice_number):
-	return delivery_note_printing.create_sales_invoices(delivery_notes, invoice_number)
+def create_sales_invoices(delivery_notes, invoice_number, gr_number=None):
+	return delivery_note_printing.create_sales_invoices(delivery_notes, invoice_number, gr_number)
 
 
 @frappe.whitelist(methods=["POST"])

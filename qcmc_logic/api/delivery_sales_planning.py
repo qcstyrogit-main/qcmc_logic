@@ -6,6 +6,14 @@ from frappe.utils import getdate, now_datetime, today, flt
 from qcmc_logic.api import delivery_schedule_service as service
 from qcmc_logic.api import delivery_schedule_collaboration_v2 as collaboration
 from qcmc_logic.api.sales_order_delivery_eligibility import SCHEDULABLE_SO_TYPES, is_open_sales_order_for_delivery
+from qcmc_logic.api.sales_order_scheduling_service import _apply_sales_coordinator_scope
+from qcmc_logic.utils import _get_effective_warehouse_access_names, get_user_allowed_warehouses
+
+
+def _planning_cutoff_date():
+    if frappe.get_meta("Selling Settings").has_field("custom_delivery_planning_so_cutoff_date"):
+        return getdate(frappe.db.get_single_value("Selling Settings", "custom_delivery_planning_so_cutoff_date") or "2026-12-01")
+    return getdate("2026-12-01")
 
 
 def require_endorsed(row):
@@ -78,18 +86,53 @@ def get_rows(company, delivery_date=None, warehouse=None, customer=None, include
         frappe.throw(_("Warehouse does not belong to company."))
     target = getdate(delivery_date or today())
     all_dates = str(include_future) in ("1", "True", "true")
-    filters = {"company": company, "docstatus": 1, "custom_so_type": ["in", SCHEDULABLE_SO_TYPES],
-               "status": ["in", ["To Deliver and Bill", "To Deliver", "To Bill"]]}
-    if customer:
-        filters["customer"] = customer
     start = max(0, int(start))
-    orders = frappe.get_list("Sales Order", filters=filters, pluck="name",
-        order_by="delivery_date asc, name asc", limit_start=start, limit_page_length=51)
+    conditions = ["so.company = %(company)s", "so.docstatus = 1",
+        "so.custom_so_type IN %(types)s",
+        "so.status IN ('To Deliver and Bill', 'To Deliver', 'To Bill')",
+        "so.creation >= %(cutoff)s", "soi.qty > soi.delivered_qty",
+        "IFNULL(wh.custom_is_province, 0) = 0", "wh.company = so.company"]
+    values = {"company": company, "types": tuple(SCHEDULABLE_SO_TYPES),
+        "cutoff": str(_planning_cutoff_date()), "start": start}
+    if not all_dates:
+        conditions.append("(COALESCE(soi.delivery_date, so.delivery_date) <= %(target)s OR EXISTS ("
+            "SELECT 1 FROM `tabSO Delivery Schedule` ds WHERE ds.sales_order_item = soi.name "
+            "AND ds.delivery_date <= %(target)s))")
+        values["target"] = str(target)
+    if warehouse:
+        conditions.append("soi.warehouse = %(warehouse)s")
+        values["warehouse"] = warehouse
+    if customer:
+        conditions.append("so.customer = %(customer)s")
+        values["customer"] = customer
+    _apply_sales_coordinator_scope(conditions, values)
+    orders = frappe.db.sql("""
+        SELECT DISTINCT so.name, so.delivery_date FROM `tabSales Order` so
+        JOIN `tabSales Order Item` soi ON soi.parent = so.name
+        JOIN `tabWarehouse` wh ON wh.name = soi.warehouse
+        WHERE {conditions}
+        ORDER BY so.delivery_date ASC, so.name ASC
+        LIMIT 51 OFFSET %(start)s
+    """.format(conditions=" AND ".join(conditions)), values, as_list=True)
+    orders = [row[0] for row in orders]
+    if not orders:
+        return {"rows": [], "start": start, "has_more": False}
+    valid_warehouses = {row[0] for row in frappe.db.sql("""
+        SELECT name FROM `tabWarehouse` WHERE company = %s AND is_group = 0
+        AND IFNULL(custom_is_province, 0) = 0
+    """, company, as_list=True)}
+    user = frappe.session.user
+    if user != "Administrator" and _get_effective_warehouse_access_names(user):
+        valid_warehouses.intersection_update(get_user_allowed_warehouses(user, require_list_view=True))
     result = []
     for name in orders[:50]:
         so = frappe.get_doc("Sales Order", name)
+        if not frappe.has_permission("Sales Order", "read", doc=so):
+            continue
         for item in so.items:
             if warehouse and item.warehouse != warehouse:
+                continue
+            if item.warehouse not in valid_warehouses or item.get("delivered_by_supplier"):
                 continue
             if flt(item.qty) <= flt(item.delivered_qty):
                 continue

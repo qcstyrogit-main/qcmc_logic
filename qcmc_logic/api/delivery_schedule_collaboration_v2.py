@@ -26,6 +26,21 @@ def _has_role(role):
     return role in frappe.get_roles()
 
 
+def _workbench_read_scope():
+    """Return SQL candidate restrictions; document checks still authorize each row."""
+    from qcmc_logic.utils import _get_effective_warehouse_access_names, get_user_allowed_warehouses
+    from qcmc_logic.customs.territory_access_permissions import (
+        get_user_allowed_territories, has_territory_access,
+    )
+    user = frappe.session.user
+    scope = {}
+    if user != "Administrator" and _get_effective_warehouse_access_names(user):
+        scope["warehouses"] = tuple(get_user_allowed_warehouses(user, require_list_view=True))
+    if user != "Administrator" and _has_role(_SALES_ROLE) and not _has_role(_LOGISTICS_ROLE) and has_territory_access(user):
+        scope["territories"] = tuple(get_user_allowed_territories(user))
+    return scope
+
+
 def _require_role(department):
     role = {"Sales": _SALES_ROLE, "Logistics": _LOGISTICS_ROLE}.get(department)
     if not role:
@@ -494,7 +509,7 @@ def add_schedule(sales_order_item, delivery_date, quantity, remarks, expected_so
 
 
 @frappe.whitelist(methods=["POST"])
-def proceed_to_dr(schedules):
+def proceed_to_dr(schedules, max_items_per_note=None):
     """Sales creates Draft DN details from Logistics-confirmed schedules."""
     _require_role("Sales")
     if isinstance(schedules, str):
@@ -542,7 +557,13 @@ def proceed_to_dr(schedules):
         expected[name] = {"modified": str(row.modified), "draft_allocated_qty": float(allocated)}
 
     from qcmc_logic.api.delivery_schedule_service import create_draft_delivery_notes
-    return create_draft_delivery_notes(quantities, expected)
+    return create_draft_delivery_notes(quantities, expected, max_items_per_note=max_items_per_note)
+
+
+@frappe.whitelist()
+def get_delivery_note_item_threshold():
+    _require_role("Sales")
+    return int(frappe.db.get_single_value("Selling Settings", "custom_delivery_note_item_threshold") or 0)
 
 
 @frappe.whitelist()
@@ -651,6 +672,15 @@ def get_schedule_rows(company, delivery_date=None, warehouse=None, limit=500, in
         "s.endorsement_status = 'Endorsed'",
     ]
     values = [company]
+    scope = _workbench_read_scope()
+    if "warehouses" in scope:
+        conditions.append("s.warehouse IN %s" if scope["warehouses"] else "1 = 0")
+        if scope["warehouses"]:
+            values.append(scope["warehouses"])
+    if "territories" in scope:
+        conditions.append("so.territory IN %s" if scope["territories"] else "1 = 0")
+        if scope["territories"]:
+            values.append(scope["territories"])
     if warehouse:
         if frappe.db.get_value("Warehouse", warehouse, "company") != company:
             frappe.throw(_("Warehouse does not belong to the selected company."))
@@ -852,6 +882,14 @@ def _apply_fulfillment_read_model(row, fulfillment):
 def _unscheduled_item_rows(company, delivery_date, warehouse, include_overdue, limit):
     from qcmc_logic.api.delivery_schedule_service import quantity_state
     operator = "<=" if str(include_overdue) in ("1", "True", "true") else "="
+    scope = _workbench_read_scope()
+    extra = []
+    if "warehouses" in scope:
+        extra.append("i.warehouse IN %(allowed_warehouses)s" if scope["warehouses"] else "1 = 0")
+    if "territories" in scope:
+        extra.append("so.territory IN %(allowed_territories)s" if scope["territories"] else "1 = 0")
+    params = dict(company=company, date=delivery_date, warehouse=warehouse or "", limit=limit,
+        allowed_warehouses=scope.get("warehouses", ()), allowed_territories=scope.get("territories", ()))
     candidates = frappe.db.sql("""
         SELECT i.name, i.parent FROM `tabSales Order Item` i
         JOIN `tabSales Order` so ON so.name = i.parent
@@ -859,10 +897,11 @@ def _unscheduled_item_rows(company, delivery_date, warehouse, include_overdue, l
         AND so.status IN ('To Deliver and Bill', 'To Deliver', 'To Bill')
         AND i.delivery_date """ + operator + """ %(date)s
         AND (%(warehouse)s = '' OR i.warehouse = %(warehouse)s)
+        AND {scope_conditions}
         AND NOT EXISTS (SELECT 1 FROM `tabSO Delivery Schedule` s WHERE s.sales_order_item = i.name)
         ORDER BY i.delivery_date, i.name LIMIT %(limit)s
-    """.format(so_types=schedulable_so_types_sql()),
-        dict(company=company, date=delivery_date, warehouse=warehouse or "", limit=limit), as_dict=True)
+    """.format(so_types=schedulable_so_types_sql(), scope_conditions=" AND ".join(extra) or "1 = 1"),
+        params, as_dict=True)
     result = []
     for candidate in candidates:
         so = frappe.get_doc("Sales Order", candidate.parent)

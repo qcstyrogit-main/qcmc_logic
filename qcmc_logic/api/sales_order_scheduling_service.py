@@ -340,9 +340,9 @@ def _apply_sales_coordinator_scope(conditions, values):
 			conditions.append("so.territory IN %(allowed_territories)s")
 			values["allowed_territories"] = tuple(territories)
 
-	if _get_effective_warehouse_access_names(user, source="Role Profile"):
+	if _get_effective_warehouse_access_names(user):
 		warehouses = get_user_allowed_warehouses(
-			user, require_list_view=True, source="Role Profile"
+			user, require_list_view=True
 		)
 		if not warehouses:
 			conditions.append("1 = 0")
@@ -363,13 +363,12 @@ def _validate_sales_coordinator_access(so, item, require_transact=False):
 		if not so.territory or so.territory not in territories:
 			frappe.throw(_("You are not allowed to transact in territory {0}.").format(so.territory), frappe.PermissionError)
 
-	if _get_effective_warehouse_access_names(user, source="Role Profile"):
+	if _get_effective_warehouse_access_names(user):
 		warehouses = set(
 			get_user_allowed_warehouses(
 				user,
 				require_transact=require_transact,
 				require_list_view=not require_transact,
-				source="Role Profile",
 			)
 		)
 		if not item.warehouse or item.warehouse not in warehouses:

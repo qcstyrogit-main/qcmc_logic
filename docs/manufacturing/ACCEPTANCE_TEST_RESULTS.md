@@ -1,0 +1,28 @@
+# Manufacturing acceptance evidence
+
+No current audit execution or read-only DB inspection was performed on 2026-12-07. Historical assertions below are transcribed from `../manufacturing_process_card_mvp.md` (2026-11-26 continuation and earlier final integration notes). Git revision of the historic execution is **unknown**; `706fd63` is this audit's source revision, not the historical test revision. Environment named by the prior note: `erp.qcstyro.local` development. These are prior execution claims, not current live-state verification.
+
+| ID / matrix | Date; environment; revision | Actual historical result | Evidence / transaction references | Limitations |
+|---|---|---|---|---|
+| AR01 / AT01,AT05 | Before 2026-11-26; development; unknown | WO `MFG-WO-2026-00021` completed 10; downstream before upstream and above accepted limit rejected | Prior MVP note; MR `QC-GUYWRF-2611-00001`, transfer `QCQC-GUY-1`, JC `PO-JOB00020`–`00022`, PC `PC-2026-00003`–`00005` | Sales Order/planning and roll chain not recorded; accounting not proved |
+| AR02 / AT10 | Before 2026-11-26; development; unknown | Partial receipts and cancellation/reallocation recorded | `QC-3` 3 units from Time Logs `g3pffdto5i` (1) and `g3qgdarp8g` (2); cancel `QC-2`, then `QC-4` 3 units | Role/accounting entries not documented |
+| AR03 / AT10,AT11 | Before 2026-11-26; development; unknown | Scanner replay returned same `QC-14`; `QC-14`/`QC-15` drafted 2 each; extra unit rejected; drafts no ledger | Prior MVP note; `QC-5` cancelled; active FG +3,+3,+2,+2 | Re-execution and role matrix pending |
+| AR04 / AT02,AT10 | Before 2026-11-26; development; unknown | WO `MFG-WO-2026-00022` completed 6+4 per operation; one of concurrent final-four reservations won | JC `PO-JOB00023`–`00028`; Stock Entries `QC-8`, `QC-9`, `QC-12`; prior MVP note | No current DB check; zero optional operating cost |
+| AR05 / AT06–AT08 | Before 2026-11-26; development; unknown | HR-EMP-00624 transferred DR Thermoforming→PCR Cutting at boundary; QI independent 08:15–09:45; downtime 15 min; repair Completed | `MAT-QA-2026-00001`, `DT-00001`, `ACC-ASR-2026-00001`; prior MVP note | QA had no reading rows as of continuation; payroll not tested |
+| AR06 / AT09,AT12 | 2026-11-26; WSL/source; unknown | Closeout/approval and history code updated; Node UI tests 35 pass, 0 fail | Prior MVP continuation | Python/database tests and authenticated browser acceptance not run; approval not live verified |
+| AR07 / AT03,AT06 | User-provided scenario; date/environment/revision unknown | Reported 2,000 declared, 0 confirmed, 3,000 transferred; two PCR staff, 480-minute period, native total 1,440 | WO `MFG-WO-2026-00024`, JC `PO-JOB00032`, PC `PC-2026-00015` | Not an executed test result; current state, row-level cause, cost and payroll unverified |
+| AR08 / AT01–AT15 | Unknown | No acceptance evidence located | WO `MFG-WO-2026-00023` | Read-only inspection and full scenario required |
+
+Source notes also mention development Process Cards `PC-2026-00001`/`00002` retained 3,600/5,000 declared units. They are historical data cautions, not approval or correctness evidence. An initial nonzero operating-cost trial failed due to the development Company's missing default operating-cost account; zero-cost BOMs were used for the recorded scenarios. No setting was changed. No conclusion about production accounting follows from these trials.
+
+## AR09 — legacy standard sample import (2026-12-07)
+
+Environment: local `erp.qcstyro.local`; source revision `706fd63`; related PM44. Rollback-only ORM rehearsal passed, then 20 inactive/nondefault BOM drafts were committed. Post-commit read-only SQL verified 10 QC, 10 MC, 29 operation rows, seven multi-operation drafts, both `CUTTING` masters, and all 20 prior submitted default BOMs. Exact item, legacy Job Order, source BOM, new BOM and operation references are in `LEGACY_STANDARD_SAMPLE_2026-12-07.md`. This is **import verification, not production acceptance**. No material consumption, costing, Work Order or role acceptance was tested; drafts need review before activation.
+
+## AR10 — sample BOM roll-code correction (2026-12-07)
+
+Environment: local `erp.qcstyro.local`; source revision `706fd63`; PM44–PM45. Rollback-only ORM rehearsal succeeded, then eight inactive sample BOM drafts were saved with exact machine-matched `M_ProdStandard.cRollCode` as their sole `Rolls` BOM Item. One missing Item master `WPO2343WC6` was created; existing submitted/default BOMs were untouched. Read-only SQL verified eight roll codes, computed `qty`=`custom_roll_required_kg`, and draft/inactive/nondefault flags. See the item-level table and calculation limits in `LEGACY_STANDARD_SAMPLE_2026-12-07.md`. This verifies the draft correction, not approved yield or costing. Six QC yields defaulted to provisional 1. CUTTING rate usage remains an open calculation finding.
+
+## AR11 — PFTT510 Job Order comparison (2026-12-07)
+
+Environment: legacy MRP read-only and local `erp.qcstyro.local`; source revision `706fd63`; PM45–PM46. Legacy `T_JOFG` `26FP001376` is 40,000 PFTT510 on AVM2 with 3,684 SOPH and 441.4271 kg roll required. Standard ERPNext `make_work_order` created draft `MFG-WO-2026-00025` from submitted `BOM-PFTT510-004`; read-only SQL confirmed 40,000 quantity, six required Items and operation times. ERPNext roll requirement is 309 kg, a 132.4271 kg shortfall. Forming/Cutting/Packing times are 651.5/651.5/2,657.8 minutes; CUTTING ignores stored cutter SOPH 1,911. No Job Cards or Stock Entries exist for this draft. See `LEGACY_JOB_ORDER_COMPARISON_PFTT510.md`. This is a **failed parity comparison**, not manufacturing acceptance.

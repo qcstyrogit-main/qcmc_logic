@@ -30,16 +30,6 @@ def execute(filters=None):
 
 	conditions = ["dn.company = %(company)s", "((dni.custom_so_delivery_schedule IS NULL AND soi.delivery_date <= %(delivery_date)s) OR (dni.custom_so_delivery_schedule IS NOT NULL AND operational_schedule.delivery_date <= %(delivery_date)s))"]
 	values = {"company": filters.company, "delivery_date": filters.delivery_date}
-	permitted_docs = frappe.get_list(
-		"Delivery Note",
-		filters={"company": filters.company, "docstatus": 0},
-		pluck="name",
-		page_length=0,
-	)
-	if not permitted_docs:
-		return columns, [], _("No Delivery Notes are available for this filter."), None, []
-	conditions.append("dn.name IN %(permitted_delivery_notes)s")
-	values["permitted_delivery_notes"] = tuple(permitted_docs)
 	if filters.get("warehouse"):
 		conditions.append("dni.warehouse = %(warehouse)s")
 		values["warehouse"] = filters.warehouse
@@ -71,6 +61,11 @@ def execute(filters=None):
 	""".format(
 		conditions=" AND ".join(conditions),
 	), values, as_dict=True)
+	if rows:
+		candidate_names = tuple({row.delivery_note for row in rows})
+		permitted = set(frappe.get_list("Delivery Note", filters={"name": ["in", candidate_names]},
+			pluck="name", page_length=0))
+		rows = [row for row in rows if row.delivery_note in permitted]
 
 	return columns, rows, _("{0} item(s) ready for DR printing.").format(len(rows)), None, [
 		{"value": len({row.delivery_note for row in rows}), "indicator": "Orange", "label": _("Delivery Notes"), "datatype": "Int"},
@@ -105,7 +100,11 @@ def get_workbench_data(filters=None):
 			continue
 		items = []
 		for item in doc.items:
-			items.append({"item_code": item.item_code, "item_name": item.item_name, "qty": item.qty, "warehouse": item.warehouse})
+			items.append({"name": item.name, "item_code": item.item_code, "item_name": item.item_name,
+				"qty": item.qty, "warehouse": item.warehouse,
+				"custom_manufacture_date": str(item.get("custom_manufacture_date") or ""),
+				"custom_lot_number": item.get("custom_lot_number") or "",
+				"custom_quantity": item.get("custom_quantity")})
 		delivery_note_date = str(doc.posting_date or doc.get("posting_date") or "")
 		if not items or not delivery_note_date or delivery_note_date > str(filters.delivery_date):
 			continue
@@ -133,6 +132,64 @@ def get_workbench_data(filters=None):
 			"modified": str(doc.modified),
 		})
 	return {"rows": rows, "message": _("{0} Delivery Note(s) ready for DR printing.").format(len(rows))}
+
+
+@frappe.whitelist(methods=["POST"])
+def save_manufacturing_details(delivery_note, expected_modified, details):
+	"""Save only the three DR manufacturing fields on a printable draft."""
+	from decimal import Decimal, InvalidOperation
+	from frappe.utils import getdate
+
+	_validate_invoicing_role()
+	details = frappe.parse_json(details) if isinstance(details, str) else details
+	if not isinstance(details, list) or not details:
+		frappe.throw(_("Select Delivery Note items to update."))
+	doc = _get_locked_delivery_note(delivery_note)
+	_validate_delivery_note(doc, require_transact=True)
+	if str(doc.modified) != str(expected_modified):
+		frappe.throw(_("Delivery Note changed. Refresh and reopen View Details."), frappe.TimestampMismatchError)
+	v2_draft = _is_v2_printing_draft(doc)
+	if not v2_draft:
+		doc.check_permission("write")
+	items = {item.name: item for item in doc.items}
+	seen = set()
+	for entry in details:
+		if not isinstance(entry, dict) or entry.get("name") not in items or entry["name"] in seen:
+			frappe.throw(_("Delivery Note item list changed. Refresh and reopen View Details."))
+		seen.add(entry["name"])
+		if set(entry) != {"name", "custom_manufacture_date", "custom_lot_number", "custom_quantity"}:
+			frappe.throw(_("Only manufacturing details can be changed here."))
+		item = items[entry["name"]]
+		date = (entry["custom_manufacture_date"] or "").strip()
+		if date:
+			try:
+				if str(getdate(date)) != date:
+					raise ValueError
+			except (TypeError, ValueError):
+				frappe.throw(_("Enter a valid manufacture date in YYYY-MM-DD format."))
+		lot = (entry["custom_lot_number"] or "").strip()
+		if len(lot) > 140:
+			frappe.throw(_("Lot Number cannot exceed 140 characters."))
+		quantity = entry["custom_quantity"]
+		if quantity in (None, ""):
+			quantity = None
+		else:
+			try:
+				quantity = Decimal(str(quantity))
+			except (InvalidOperation, ValueError):
+				frappe.throw(_("Enter a valid manufacturing quantity."))
+			if not quantity.is_finite() or quantity < 0:
+				frappe.throw(_("Manufacturing quantity must be zero or greater."))
+		item.custom_manufacture_date = date or None
+		item.custom_lot_number = lot or None
+		item.custom_quantity = float(quantity) if quantity is not None else None
+	if seen != set(items):
+		frappe.throw(_("Delivery Note item list changed. Refresh and reopen View Details."))
+	if v2_draft:
+		doc.save(ignore_permissions=True)
+	else:
+		doc.save()
+	return {"delivery_note": doc.name, "modified": str(doc.modified)}
 
 
 
@@ -191,14 +248,17 @@ def submit_for_delivery(delivery_notes):
 
 
 @frappe.whitelist(methods=["POST"])
-def create_sales_invoices(delivery_notes, invoice_number):
+def create_sales_invoices(delivery_notes, invoice_number, gr_number=None):
 	_validate_invoicing_role()
 	names = list(dict.fromkeys(frappe.parse_json(delivery_notes)))
 	if len(names) != 1:
 		frappe.throw(_("Create an invoice for exactly one Delivery Note at a time."))
 	invoice_number = (invoice_number or "").strip()
+	gr_number = (gr_number or "").strip()
 	if not invoice_number:
 		frappe.throw(_("Invoice Number is required."))
+	if len(gr_number) > 140:
+		frappe.throw(_("GR Number cannot exceed 140 characters."))
 	field = frappe.get_meta("Sales Invoice").get_field("custom_invoice_number")
 	max_length = field.length if field else None
 	if max_length and len(invoice_number) > max_length:
@@ -240,6 +300,7 @@ def create_sales_invoices(delivery_notes, invoice_number):
 		if invoice.get("custom_delivery_number") != dr_number:
 			invoice.custom_delivery_number = dr_number
 		invoice.custom_invoice_number = invoice_number
+		invoice.custom_gr_number = gr_number or None
 		if not frappe.has_permission("Sales Invoice", "print", doc=invoice):
 			frappe.throw(_("You are not allowed to print this Sales Invoice."), frappe.PermissionError)
 		invoice.insert()
@@ -433,9 +494,9 @@ def _validate_invoicing_role():
 
 def _apply_warehouse_scope(conditions, values):
 	user = frappe.session.user
-	if not _get_effective_warehouse_access_names(user, source="Role Profile"):
+	if not _get_effective_warehouse_access_names(user):
 		return
-	warehouses = get_user_allowed_warehouses(user, require_list_view=True, source="Role Profile")
+	warehouses = get_user_allowed_warehouses(user, require_list_view=True)
 	if not warehouses:
 		conditions.append("1 = 0")
 	else:
@@ -445,13 +506,12 @@ def _apply_warehouse_scope(conditions, values):
 
 def _validate_warehouse_access(warehouse, require_transact=False):
 	user = frappe.session.user
-	if not _get_effective_warehouse_access_names(user, source="Role Profile"):
+	if not _get_effective_warehouse_access_names(user):
 		return
 	allowed = set(get_user_allowed_warehouses(
 		user,
 		require_transact=require_transact,
 		require_list_view=not require_transact,
-		source="Role Profile",
 	))
 	if not warehouse or warehouse not in allowed:
 		frappe.throw(_("You are not allowed to transact in warehouse {0}.").format(warehouse), frappe.PermissionError)
