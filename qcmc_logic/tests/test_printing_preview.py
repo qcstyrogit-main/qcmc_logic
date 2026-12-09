@@ -11,6 +11,25 @@ from qcmc_logic.api import delivery_printing_service as printing
 
 
 class TestPrintingPreview(TestCase):
+	def test_manufacturing_details_save_only_on_current_printable_draft(self):
+		item = frappe._dict(name="DNI-1", custom_manufacture_date=None, custom_lot_number=None,
+			custom_quantity=None)
+		doc = MagicMock()
+		doc.name, doc.modified, doc.items = "DN-1", "current", [item]
+		details = [{"name": "DNI-1", "custom_manufacture_date": "2026-12-09",
+			"custom_lot_number": "LOT-1", "custom_quantity": "4"}]
+		with (patch.object(printing, "_get_locked_delivery_note", return_value=doc),
+			patch.object(printing, "_validate_delivery_note"),
+			patch.object(printing, "_is_v2_printing_draft", return_value=True)):
+			with self.assertRaises(ValueError):
+				printing.save_manufacturing_details("DN-1", "stale", details)
+			doc.save.assert_not_called()
+			result = printing.save_manufacturing_details("DN-1", "current", details)
+		self.assertEqual(result["delivery_note"], "DN-1")
+		self.assertEqual((item.custom_manufacture_date, item.custom_lot_number, item.custom_quantity),
+			("2026-12-09", "LOT-1", 4.0))
+		doc.save.assert_called_once_with(ignore_permissions=True)
+
 	def setUp(self):
 		self.dn = MagicMock(name="Delivery Note")
 		self.dn.name = "DN-test"
@@ -26,6 +45,7 @@ class TestPrintingPreview(TestCase):
 		for patcher in (
 			patch.object(printing, "_validate_invoicing_role"),
 			patch.object(printing, "_", side_effect=lambda value: value),
+			patch.object(printing.frappe, "get_meta", return_value=frappe._dict(default_print_format="Standard")),
 			patch.object(printing.frappe, "get_doc", side_effect=lambda doctype, name: self.dn if doctype == "Delivery Note" else self.invoice),
 			patch.object(printing.frappe, "throw", side_effect=ValueError),
 		):
@@ -87,6 +107,25 @@ class TestPrintingPreview(TestCase):
 			result = printing.create_sales_invoices('["DN-test"]', "INV-test")
 			self.assertTrue(result["verified"])
 			mapper.assert_not_called()
+
+	def test_create_invoice_saves_gr_number_before_preview(self):
+		invoice = MagicMock()
+		invoice.name = "SI-new"
+		invoice.get.return_value = None
+		invoice.company = "QC Styropackaging Corporation"
+		with (
+			patch.object(printing, "_get_locked_delivery_note", return_value=self.dn),
+			patch.object(printing, "_validate_delivery_note"),
+			patch.object(printing.frappe, "db", MagicMock(get_value=MagicMock(return_value=None), sql=MagicMock(return_value=[]))),
+			patch.object(printing.frappe, "cache", MagicMock()),
+			patch.object(printing.frappe, "has_permission", return_value=True),
+			patch.object(printing.frappe, "get_meta", return_value=MagicMock(get_field=MagicMock(return_value=frappe._dict(length=10)))),
+			patch.dict(sys.modules, {"qcmc_logic.api.delivery_note": MagicMock(create_sales_invoice_from_draft_dn=MagicMock(return_value=invoice))}),
+		):
+			result = printing.create_sales_invoices('["DN-test"]', "INV-new", "5018294406")
+		self.assertEqual(invoice.custom_gr_number, "5018294406")
+		invoice.insert.assert_called_once_with()
+		self.assertEqual(result["sales_invoice"], "SI-new")
 
 	def test_duplicate_invoice_number_cannot_be_reused_for_another_delivery_note(self):
 		mapper = MagicMock()

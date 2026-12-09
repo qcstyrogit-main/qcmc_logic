@@ -410,7 +410,7 @@ def _validate_sales_review_delivery_note(doc, require_transact=False):
 
 def _apply_warehouse_scope(conditions, values):
 	user = frappe.session.user
-	if not _get_effective_warehouse_access_names(user, source="Role Profile"):
+	if not _get_effective_warehouse_access_names(user):
 		return
 	warehouses = get_user_allowed_warehouses(user, require_list_view=True, source="Role Profile")
 	if not warehouses:
@@ -428,7 +428,6 @@ def _validate_warehouse_access(warehouse, require_transact=False):
 		user,
 		require_transact=require_transact,
 		require_list_view=not require_transact,
-		source="Role Profile",
 	))
 	if not warehouse or warehouse not in allowed:
 		frappe.throw(_("You are not allowed to transact in warehouse {0}.").format(warehouse), frappe.PermissionError)

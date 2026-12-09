@@ -12,15 +12,6 @@
   "roles": [
     {
       "role": "Sales Coordinator"
-    },
-    {
-      "role": "Stock Confirm User"
-    },
-    {
-      "role": "Invoicing Clerk"
-    },
-    {
-      "role": "System Manager"
     }
   ]
 }

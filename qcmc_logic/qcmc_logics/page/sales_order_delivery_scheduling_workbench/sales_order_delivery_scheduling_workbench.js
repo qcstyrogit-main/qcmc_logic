@@ -53,10 +53,10 @@ class SalesPlanningWorkbench {
         const container = this.filtersEl.find(".delivery-filter-row");
         const fields = [
             {fieldname:"company", label:__("Company"), fieldtype:"Link", options:"Company", reqd:1, default:frappe.defaults.get_user_default("Company")},
-            {fieldname:"delivery_date", label:__("Delivery Date / Through"), fieldtype:"Date", reqd:1, default:frappe.datetime.get_today()},
+            {fieldname:"delivery_date", label:__("Schedule Date Through"), fieldtype:"Date", reqd:1, default:frappe.datetime.get_today()},
             {fieldname:"warehouse", label:__("Warehouse"), fieldtype:"Link", options:"Warehouse", get_query:() => ({filters:{company:this.filters.company.get_value(), is_group:0, custom_is_province:0}})},
             {fieldname:"customer", label:__("Customer"), fieldtype:"Link", options:"Customer"},
-            {fieldname:"include_future", label:__("Include future schedules"), fieldtype:"Check", default:0}
+            {fieldname:"include_future", label:__("Show schedules after selected date"), fieldtype:"Check", default:0}
         ];
         this.initializing = true;
         for (const df of fields) {

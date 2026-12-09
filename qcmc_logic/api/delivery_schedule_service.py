@@ -1094,7 +1094,7 @@ def _notify_schedule_change(schedule):
 
 
 @frappe.whitelist(methods=["POST"])
-def create_draft_delivery_notes(schedule_quantities, expected_schedule_state):
+def create_draft_delivery_notes(schedule_quantities, expected_schedule_state, max_items_per_note=None):
 	"""Create or extend one draft DN per selected v2 schedule; never post stock."""
 	if isinstance(schedule_quantities, str):
 		schedule_quantities = frappe.parse_json(schedule_quantities)
@@ -1106,6 +1106,15 @@ def create_draft_delivery_notes(schedule_quantities, expected_schedule_state):
 		frappe.throw(_("Schedule state is missing. Refresh before creating Delivery Notes."))
 	if any(not isinstance(value, dict) for value in expected_schedule_state.values()):
 		frappe.throw(_("Schedule state is invalid. Refresh before creating Delivery Notes."))
+	if max_items_per_note not in (None, ""):
+		try:
+			limit = int(max_items_per_note)
+		except (TypeError, ValueError):
+			frappe.throw(_("Items per Delivery Note must be a positive whole number."))
+		if limit < 1 or str(limit) != str(max_items_per_note):
+			frappe.throw(_("Items per Delivery Note must be a positive whole number."))
+	else:
+		limit = None
 
 	requested = {str(name): value for name, value in schedule_quantities.items()}
 	locked_rows = frappe.db.sql("""
@@ -1208,30 +1217,31 @@ def create_draft_delivery_notes(schedule_quantities, expected_schedule_state):
 			schedule, so, so_item, _qty = entry
 			key = _delivery_note_compatibility_key(so, schedule, so_item)
 			groups.setdefault(key, []).append(entry)
-		for (so_name, _delivery_date, _warehouse), entries in sorted(groups.items()):
-			so = entries[0][1]
-			so_item_names = sorted({entry[2].name for entry in entries})
-			dn = make_delivery_note(so_name, kwargs={"filtered_children": so_item_names})
-			if not dn:
-				frappe.throw(_("ERPNext could not prepare a Delivery Note for Sales Order {0}.").format(so_name))
-			payloads = _delivery_note_schedule_item_payloads(
-				dn.items, [(schedule, so_item, qty) for schedule, _so, so_item, qty in entries])
-			dn.set("items", [])
-			for payload in payloads:
-				dn.append("items", payload)
-			dn.custom_sales_order = so_name
-			# The planned DR date comes from the endorsed operational schedule, not the mapper default.
-			dn.set_posting_time = 1
-			dn.posting_date = getdate(_delivery_date)
-			dn.run_method("calculate_taxes_and_totals")
-			make_packing_list(dn)
-			dn.workflow_state = "Draft"
-			dn.insert()
-			if getdate(dn.posting_date) != getdate(_delivery_date):
-				frappe.throw(_("Delivery Note posting date did not retain the confirmed schedule date."))
-			created.append(dn.name)
-			for schedule, _so, _so_item, _qty in entries:
-				_notify_schedule_change(schedule)
+		for (so_name, _delivery_date, _warehouse), group_entries in sorted(groups.items()):
+			for offset in range(0, len(group_entries), limit or len(group_entries)):
+				entries = group_entries[offset:offset + limit] if limit else group_entries
+				so = entries[0][1]
+				so_item_names = sorted({entry[2].name for entry in entries})
+				dn = make_delivery_note(so_name, kwargs={"filtered_children": so_item_names})
+				if not dn:
+					frappe.throw(_("ERPNext could not prepare a Delivery Note for Sales Order {0}.").format(so_name))
+				payloads = _delivery_note_schedule_item_payloads(
+					dn.items, [(schedule, so_item, qty) for schedule, _so, so_item, qty in entries])
+				dn.set("items", [])
+				for payload in payloads:
+					dn.append("items", payload)
+				dn.custom_sales_order = so_name
+				dn.set_posting_time = 1
+				dn.posting_date = getdate(_delivery_date)
+				dn.run_method("calculate_taxes_and_totals")
+				make_packing_list(dn)
+				dn.workflow_state = "Draft"
+				dn.insert()
+				if getdate(dn.posting_date) != getdate(_delivery_date):
+					frappe.throw(_("Delivery Note posting date did not retain the confirmed schedule date."))
+				created.append(dn.name)
+				for schedule, _so, _so_item, _qty in entries:
+					_notify_schedule_change(schedule)
 	except Exception:
 		try:
 			frappe.db.rollback(save_point=sp)

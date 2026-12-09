@@ -465,6 +465,20 @@ def _has_gl_entries(doc, source=True):
         },
     )
 
+
+def _transfer_valuation_rate(item_code, warehouse, company, posting_date, posting_time):
+    """Use the source stock rate, then the Item valuation when stock has no value."""
+    rate = flt(get_incoming_rate({
+        "item_code": item_code,
+        "warehouse": warehouse,
+        "posting_date": posting_date,
+        "posting_time": posting_time,
+        "company": company,
+    }, raise_error_if_no_rate=False))
+    if rate > 0:
+        return rate
+    return flt(frappe.db.get_value("Item", item_code, "valuation_rate"))
+
 def create_source_stock_entry(docname):
     doc = frappe.get_doc("Warehouse Transfer", docname)
     try:
@@ -498,8 +512,12 @@ def create_source_stock_entry(docname):
                 "company": doc.source_company,
                 "stock_uom": frappe.get_cached_value("Item", item.item_code, "stock_uom") \
                              or frappe.db.get_value("Item", item.item_code, "stock_uom"),
-                # valuation-related fields (set to 0 if you handle accounting elsewhere)
+                # ERPNext uses outgoing_rate when issuing stock whose ledger rate is zero.
                 "incoming_rate": 0.0,
+                "outgoing_rate": _transfer_valuation_rate(
+                    item.item_code, doc.source_warehouse, doc.source_company,
+                    posting_date, posting_time,
+                ),
                 "valuation_rate": 0.0,
                 "stock_value_difference": 0.0,
                 "is_cancelled": 0,
@@ -574,8 +592,10 @@ def create_target_stock_entry(docname):
                 "company": doc.target_company,
                 "stock_uom": frappe.get_cached_value("Item", item.item_code, "stock_uom") \
                              or frappe.db.get_value("Item", item.item_code, "stock_uom"),
-                # valuation-related fields (set to 0 if you handle accounting elsewhere)
-                "incoming_rate": 0.0,
+                "incoming_rate": _transfer_valuation_rate(
+                    item.item_code, doc.source_warehouse, doc.source_company,
+                    doc.date_transferred or posting_date, posting_time,
+                ),
                 "valuation_rate": 0.0,
                 "stock_value_difference": 0.0,
                 "is_cancelled": 0,
@@ -663,16 +683,10 @@ def create_intercompany_gl(docname, source=True):
             continue
 
         qty = (row.issued_qty or 0) if source else (row.received_qty or 0)
-        rate = get_incoming_rate(
-            {
-                "item_code": row.item_code,
-                "warehouse": doc.source_warehouse ,
-                "posting_date": (doc.date_transferred if source else doc.date_received) or nowdate(),
-                "posting_time": nowtime(),
-                "company": doc.source_company
-            },
-            raise_error_if_no_rate=False,
-        ) or 0.0
+        rate = _transfer_valuation_rate(
+            row.item_code, doc.source_warehouse, doc.source_company,
+            (doc.date_transferred if source else doc.date_received) or nowdate(), nowtime(),
+        )
         amount = qty * rate
 
         key = (

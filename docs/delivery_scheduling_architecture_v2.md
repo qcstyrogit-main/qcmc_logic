@@ -12,6 +12,10 @@ The two operational workbenches are Delivery Schedule Workbench and Delivery Not
 
 The workbench accepts submitted, open Sales Orders with SO Type REGULAR. Open ERPNext statuses are To Deliver and Bill, To Deliver, and To Bill. Company, warehouse, document access, and applicable transaction scope are validated by the services.
 
+The Sales Order Delivery Scheduling Workbench lists only Sales Orders created on or after the Delivery Planning Sales Order Cutoff Date in Selling Settings (default December 1, 2026). Its candidate query applies effective user and role profile warehouse access and Sales territory access before pagination. Delivery Schedule and Delivery Note Printing Workbench candidate queries likewise apply warehouse access before loading rows; document permissions remain checked before returning results.
+
+On the Sales Order Delivery Scheduling Workbench, Delivery Date / Through includes schedule and SO Item delivery dates on or before the selected date. Include future schedules removes that date limit. The date restriction is applied before Sales Order pagination so irrelevant older orders cannot occupy the first page.
+
 Sales enters dates and quantities through Schedule Deliveries on the Sales Order. Multiple dates use separate SO Delivery Schedule records linked to the unchanged original SO Item. The schedule ledger contains quantities and operational decisions.
 
 An SO Item with no schedule records appears in the workbench using its item delivery date. Viewing that row creates no schedule. Logistics' first valid save creates the original commitment and applies the decision in the same transaction. Existing draft allocations and submitted fulfillment reduce available unscheduled demand. Current implementation excludes provincial warehouses.

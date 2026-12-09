@@ -6,7 +6,7 @@ from frappe import _
 from frappe.utils import flt, getdate, strip_html
 from qcmc_logic.api.delivery_schedule_collaboration_v2 import _validate_scope
 
-ROLES = {"Sales Coordinator", "Stock Confirm User", "Invoicing Clerk", "System Manager"}
+ROLES = {"Sales Coordinator"}
 
 
 def planning_quantities(row):
@@ -31,8 +31,8 @@ def _allowed(so, item, roles):
     departments = []
     if "Sales Coordinator" in roles:
         departments.append("Sales")
-    if roles.intersection({"Stock Confirm User", "Invoicing Clerk", "System Manager"}) or frappe.session.user == "Administrator":
-        departments.append("Logistics")
+    if frappe.session.user == "Administrator":
+        departments.append("Sales")
     for department in departments:
         try:
             _validate_scope(so, item, department, transact=False)
@@ -158,9 +158,8 @@ def columns():
 
 @frappe.whitelist()
 def get_print_template(layout):
-    """Return only one of the two application-owned report templates."""
+    """Return only one of the two application-owned print templates."""
     from pathlib import Path
-    from frappe.desk.query_report import get_report_doc
 
     names = {
         "form_view": "Delivery Schedule - Form View",
@@ -168,12 +167,20 @@ def get_print_template(layout):
     }
     if layout not in names:
         frappe.throw(_("Invalid delivery schedule print layout."))
-    get_report_doc(names[layout])
     if frappe.session.user != "Administrator" and not set(frappe.get_roles()).intersection(ROLES):
         frappe.throw(_("Delivery schedule report access is required."), frappe.PermissionError)
     module = "delivery_schedule___" + layout
     path = Path(__file__).resolve().parents[1] / "qcmc_logics" / "report" / module / (module + ".html")
     return path.read_text(encoding="utf-8")
+
+
+@frappe.whitelist()
+def get_direct_print(layout, company, delivery_date):
+    """Supply the accepted print layout directly to the Sales workbench."""
+    template = get_print_template(layout)
+    filters = frappe._dict(company=company, delivery_date=delivery_date)
+    rows = get_rows(filters)
+    return {"template": template, "rows": rows, "filters": dict(filters)}
 
 
 def execute(filters=None):

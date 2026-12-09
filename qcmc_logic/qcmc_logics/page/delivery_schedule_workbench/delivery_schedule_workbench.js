@@ -17,6 +17,17 @@ class DeliveryScheduleWorkbench {
 		this.logistics_save_requests = {};
 		this.page.set_title(__("Delivery Schedule Workbench"));
 		this.rows = [];
+		this.v2_columns = [
+			["dn", "DN"], ["customer", "Customer"], ["sales_order", "SO"], ["item", "Item"],
+			["warehouse", "Warehouse"], ["delivery_date", "Schedule Date", "date"],
+			["scheduled_qty", "Scheduled Qty", "number"], ["stock_qty", "Stock (Stock UOM)", "number"],
+			["reason", "Reason"], ["transfer_qty", "Transfer Qty", "number"],
+			["transfer_date", "Transfer Date", "date"], ["remarks", "Shared Remarks"],
+			["confirmed_qty", "Confirmed Qty", "number"],
+		];
+		this.v2_column_filters = {};
+		this.v2_sort_column = null;
+		this.v2_sort_direction = 1;
 		this.autosave_timers = {};
 		this.save_chain = Promise.resolve();
 		this.dirty_rows = new Set();
@@ -258,11 +269,48 @@ class DeliveryScheduleWorkbench {
 	setup_actions() {
 		this.page.set_primary_action(__("Refresh"), () => this.refresh(), "refresh");
 		if (this.can_sales_approve()) {
+			for (const [layout, label] of [["form_view", "Form View"], ["grouped_view", "Grouped View"]]) {
+				this.page.add_inner_button(__("Print Delivery Schedule - {0}", [label]), () => this.print_delivery_schedule(layout));
+			}
 			this.page.add_inner_button(__("Sales Order Delivery Scheduling"), () => {
 				if (this.has_local_work()) return frappe.msgprint(__("Finish saving current edits first."));
 				frappe.set_route("sales-order-delivery-scheduling-workbench");
 			});
 			this.page.add_inner_button(__("Create Delivery Note Details"), () => this.proceed_selected());
+		}
+	}
+
+	async print_delivery_schedule(layout) {
+		if (!this.filter_values.company || !this.filter_values.delivery_date)
+			return frappe.msgprint(__("Select a company and delivery date first."));
+		const preview = window.open("about:blank", "_blank");
+		if (!preview) return frappe.msgprint(__("Allow pop-ups for this site to open the print preview."));
+		preview.document.body.textContent = __("Preparing delivery schedule print preview...");
+		try {
+			const response = await frappe.call({
+				method: "qcmc_logic.api.printable_delivery_schedule.get_direct_print",
+				args: {layout, company: this.filter_values.company, delivery_date: this.filter_values.delivery_date},
+				freeze: true, freeze_message: __("Preparing delivery schedule..."),
+			});
+			if (response.exc || !response.message) { preview.close(); return; }
+			const {template, rows, filters} = response.message;
+			if (!rows?.length) { preview.close(); return frappe.msgprint(__("No delivery schedules to print for this date.")); }
+			const html = frappe.render(template, {data: rows, filters});
+			const landscape = layout === "form_view";
+			const size = landscape ? "297mm" : "210mm";
+			const height = landscape ? "210mm" : "297mm";
+			const doc = preview.document;
+			doc.open();
+			doc.write(`<!doctype html><html><head><meta charset="utf-8"><title>${__("Delivery Schedule Print Preview")}</title>
+				<style>*{box-sizing:border-box}body{margin:0;background:#ccd3d6;font-family:Arial,sans-serif}.preview-tools{position:sticky;top:0;z-index:2;background:#fff;padding:10px 16px;border-bottom:1px solid #aaa;text-align:right}.preview-tools button{margin-left:8px;padding:7px 14px;cursor:pointer}.preview-paper{width:${size};min-height:${height};margin:18px auto;padding:10mm 5mm;background:#fff;box-shadow:0 1px 6px #aaa}.preview-paper table{max-width:100%}@media print{body{background:#fff}.preview-tools{display:none!important}.preview-paper{width:auto;min-height:0;margin:0;padding:0;box-shadow:none}}</style></head><body>
+				<div class="preview-tools">${landscape ? __("A4 Landscape") : __("A4 Portrait")} <button id="c09-print">${__("Print / Save PDF")}</button><button id="c09-close">${__("Close")}</button></div><main class="preview-paper">${html}</main></body></html>`);
+			doc.close();
+			doc.getElementById("c09-print").addEventListener("click", () => preview.print());
+			doc.getElementById("c09-close").addEventListener("click", () => preview.close());
+		} catch (error) {
+			console.error("Delivery schedule print preview failed", error);
+			if (!preview.closed) preview.close();
+			frappe.msgprint(__("Could not prepare the delivery schedule print preview."));
 		}
 	}
 
@@ -423,6 +471,8 @@ class DeliveryScheduleWorkbench {
 				font-weight: 600;
 				border-bottom: 1px solid var(--gray-400) !important;
 			}
+			.delivery-workbench-table thead tr:first-child th { height: 34px; }
+			.delivery-workbench-table thead tr.v2-filter-row th { top: 34px; z-index: 3; }
 			.delivery-workbench-table td,
 			.delivery-workbench-table th {
 				vertical-align: middle !important;
@@ -493,6 +543,10 @@ class DeliveryScheduleWorkbench {
 				border: 1px solid var(--border-color); border-left: 3px solid var(--primary); border-radius: 5px;
 			}
 			.delivery-workbench-kpi strong { display: block; font-size: 18px; }
+			.delivery-workbench-table tr.v2-filtered-out { display: none; }
+			.delivery-workbench-table .v2-sort { border: 0; background: transparent; color: inherit; padding: 0; font: inherit; font-weight: 600; white-space: nowrap; }
+			.delivery-workbench-table .v2-sort-indicator { font-size: 10px; margin-left: 4px; }
+			.delivery-workbench-table .v2-column-filter { width: 100%; min-width: 55px; box-sizing: border-box; }
 			.delivery-workbench-summary {
 				margin-bottom: 10px;
 			}
@@ -578,7 +632,8 @@ class DeliveryScheduleWorkbench {
 
 	focused_v2_field() {
 		const field = document.activeElement;
-		return !!(field?.dataset?.v2field && this.$tbody?.[0]?.contains(field));
+		return !!((field?.dataset?.v2field && this.$tbody?.[0]?.contains(field)) ||
+			(field?.dataset?.v2Filter && this.$thead?.[0]?.contains(field)));
 	}
 
 	is_visible_schedule(row) {
@@ -624,10 +679,9 @@ class DeliveryScheduleWorkbench {
 		if (this.possibly_truncated) this.$summary.append(" " + __("Showing a limited result set. Narrow the date or warehouse filter."));
 		this.$thead.html(`<tr>
 			<th class="check-col"><input class="delivery-check" type="checkbox" data-v2-action="select-all" title="${__("Select eligible schedules")}"></th>
-			<th>${__("DN")}</th><th>${__("Customer")}</th><th>${__("SO")}</th><th>${__("Item")}</th>
-			<th>${__("Warehouse")}</th><th>${__("Schedule Date")}</th><th>${__("Scheduled Qty")}</th>
-			<th>${__("Stock (Stock UOM)")}</th><th>${__("Reason")}</th><th>${__("Transfer Qty")}</th>
-			<th>${__("Transfer Date")}</th><th>${__("Shared Remarks")}</th><th>${__("Confirmed Qty")}</th>
+			${this.v2_columns.map(([key, label]) => `<th aria-sort="none"><button type="button" class="v2-sort" data-v2-sort="${esc(key)}">${esc(__(label))}<span class="v2-sort-indicator" aria-hidden="true">↕</span></button></th>`).join("")}
+		</tr><tr class="v2-filter-row"><th class="check-col"><button type="button" class="btn btn-xs btn-default" data-v2-clear-filters title="${esc(__("Clear column filters"))}">×</button></th>
+			${this.v2_columns.map(([key, label]) => `<th><input type="text" class="v2-column-filter" data-v2-filter="${esc(key)}" value="${esc(this.v2_column_filters[key] || "")}" placeholder="${esc(__("Filter"))}" aria-label="${esc(__("Filter {0}", [__(label)]))}"></th>`).join("")}
 		</tr>`);
 		const selected = new Set(this.$tbody.find('[data-v2field="selected"]:checked')
 			.map((_, checkbox) => checkbox.closest("tr").dataset.schedule).get());
@@ -691,9 +745,30 @@ class DeliveryScheduleWorkbench {
 				<td>${logisticsInput("logistics_committed_qty", "number", __("Confirmed quantity"), reasonState.mode !== "quantity")}<small class="logistics-save-status text-muted" role="status"></small></td>
 			</tr>`;
 		}).join(""));
-		this.$thead.off("change.v2").on("change.v2", '[data-v2-action="select-all"]', event => this.$tbody.find('[data-v2field="selected"]:not(:disabled)').prop("checked", event.currentTarget.checked));
+		this.apply_v2_table_view();
+		this.$thead.off("change.v2 input.v2 click.v2");
+		this.$thead.on("change.v2", '[data-v2-action="select-all"]', event => {
+			this.$tbody.find('tr:not(.v2-filtered-out) [data-v2field="selected"]:not(:disabled)').prop("checked", event.currentTarget.checked);
+			this.update_v2_selection_summary();
+		});
+		this.$thead.on("input.v2", "[data-v2-filter]", event => {
+			this.v2_column_filters[event.currentTarget.dataset.v2Filter] = event.currentTarget.value;
+			this.apply_v2_table_view();
+		});
+		this.$thead.on("click.v2", "[data-v2-sort]", event => {
+			const key = event.currentTarget.dataset.v2Sort;
+			this.v2_sort_direction = this.v2_sort_column === key ? -this.v2_sort_direction : 1;
+			this.v2_sort_column = key;
+			this.apply_v2_table_view();
+		});
+		this.$thead.on("click.v2", "[data-v2-clear-filters]", () => {
+			this.v2_column_filters = {};
+			this.$thead.find("[data-v2-filter]").val("");
+			this.apply_v2_table_view();
+		});
 		this.$tbody.off("input.v2 change.v2 focusout.v2 click.v2");
 		this.$tbody.on("input.v2 change.v2", "[data-v2field]", event => {
+			if (event.currentTarget.dataset.v2field === "selected") { this.update_v2_selection_summary(); return; }
 			if (["selected", "logistics_reason"].includes(event.currentTarget.dataset.v2field)) return;
 			const tr = $(event.currentTarget).closest("tr"), index = cint(tr.data("index"));
 			const row = this.rows[index], field = event.currentTarget.dataset.v2field;
@@ -735,6 +810,74 @@ class DeliveryScheduleWorkbench {
 			if (!row || button.prop("disabled")) return;
 			this.handle_v2_action(button.attr("data-v2-action"), row, tr);
 		});
+	}
+
+	v2_column_value(key, row, tr) {
+		const input = field => tr.querySelector(`[data-v2field="${field}"]`);
+		switch (key) {
+			case "dn": return [row.active_dn, tr.cells[1]?.textContent].filter(Boolean).join(" ");
+			case "customer": return row.customer_name || row.customer || "";
+			case "sales_order": return row.sales_order || "";
+			case "item": return [row.item_code, row.item_name].filter(Boolean).join(" ");
+			case "warehouse": return row.warehouse || "";
+			case "delivery_date": return row.delivery_date || "";
+			case "scheduled_qty": return row.current_total ?? row.planned_qty ?? 0;
+			case "stock_qty": return row.actual_qty ?? "";
+			case "reason": return input("logistics_reason")?.selectedOptions?.[0]?.textContent || this.reason_meanings?.[row.logistics_reason] || row.logistics_reason || "";
+			case "transfer_qty": return input("logistics_transfer_qty")?.value ?? row.logistics_transfer_qty ?? "";
+			case "transfer_date": return input("logistics_destination_date")?.value ?? row.logistics_destination_date ?? "";
+			case "remarks": return input("logistics_remarks")?.value ?? row.logistics_remarks ?? "";
+			case "confirmed_qty": return input("logistics_committed_qty")?.value ?? row.logistics_committed_qty ?? "";
+			default: return "";
+		}
+	}
+
+	apply_v2_table_view() {
+		const body = this.$tbody?.[0];
+		if (!body) return;
+		const entries = Array.from(body.querySelectorAll("tr[data-index]")).map(element => {
+			const index = Number(element.dataset.index), row = this.rows[index];
+			const values = Object.fromEntries(this.v2_columns.map(([key]) => [key, this.v2_column_value(key, row, element)]));
+			const matches = this.v2_columns.every(([key, , kind]) => {
+				const query = String(this.v2_column_filters[key] || "").trim().toLowerCase();
+				if (!query) return true;
+				const value = String(values[key]).toLowerCase();
+				return kind === "number" ? value.includes(query.replace(/,/g, "")) || format_number(Number(values[key]) || 0).toLowerCase().includes(query) : value.includes(query);
+			});
+			element.classList.toggle("v2-filtered-out", !matches);
+			return {element, index, values};
+		});
+		if (this.v2_sort_column) {
+			const key = this.v2_sort_column, direction = this.v2_sort_direction;
+			const numeric = this.v2_columns.some(([name, , kind]) => name === key && kind === "number");
+			entries.sort((a, b) => {
+				const left = a.values[key], right = b.values[key];
+				const result = numeric ? (Number(left) || 0) - (Number(right) || 0) : String(left).localeCompare(String(right), undefined, {numeric: true, sensitivity: "base"});
+				return result ? direction * result : a.index - b.index;
+			});
+		} else entries.sort((a, b) => a.index - b.index);
+		const current = Array.from(body.querySelectorAll("tr[data-index]"));
+		if (entries.some((entry, index) => entry.element !== current[index])) entries.forEach(entry => body.appendChild(entry.element));
+		this.$thead.find("[data-v2-sort]").each((_, button) => {
+			const active = button.dataset.v2Sort === this.v2_sort_column;
+			button.querySelector(".v2-sort-indicator").textContent = active ? (this.v2_sort_direction === 1 ? "▲" : "▼") : "↕";
+			button.closest("th").setAttribute("aria-sort", active ? (this.v2_sort_direction === 1 ? "ascending" : "descending") : "none");
+		});
+		this.update_v2_selection_summary();
+	}
+
+	update_v2_selection_summary() {
+		const total = this.$tbody.find("tr[data-index]").length;
+		const visible = this.$tbody.find("tr[data-index]:not(.v2-filtered-out)").length;
+		const selectable = this.$tbody.find('tr[data-index]:not(.v2-filtered-out) [data-v2field="selected"]:enabled');
+		const selected = selectable.filter(":checked").length;
+		const hidden = this.$tbody.find('tr.v2-filtered-out [data-v2field="selected"]:checked').length;
+		this.$thead.find('[data-v2-action="select-all"]').prop("checked", !!selectable.length && selected === selectable.length)
+			.prop("indeterminate", selected > 0 && selected < selectable.length).prop("disabled", !selectable.length);
+		this.$summary.text(__("Showing {0} of {1} schedules. Selected: {2}.", [visible, total, selected]) + " " +
+			__("Logistics changes save automatically. Completed schedules appear in Delivery Note Printing.") +
+			(this.possibly_truncated ? " " + __("Showing a limited result set. Narrow the date or warehouse filter.") : "") +
+			(hidden ? " " + __("Hidden selected rows: {0}. Clear filters before creating Delivery Note details.", [hidden]) : ""));
 	}
 
 	schedule_logistics_autosave(index, row, tr) {
@@ -1232,6 +1375,8 @@ class DeliveryScheduleWorkbench {
 	}
 
 	async proceed_v2_selected() {
+		if (this.$tbody.find('tr.v2-filtered-out [data-v2field="selected"]:checked').length)
+			return frappe.msgprint(__("Some selected schedules are hidden by column filters. Clear the filters and review the selection before creating Delivery Note details."));
 		if (this.v2_dirty && !(await this.flush_logistics_autosaves())) {
 			return frappe.msgprint(__("Complete any unfinished Logistics fields and wait for them to save before creating Delivery Note details."));
 		}
@@ -1254,6 +1399,8 @@ class DeliveryScheduleWorkbench {
 		});
 		if (preview_call.exc || !preview_call.message) return;
 		const preview = preview_call.message;
+		const threshold_call = await frappe.call({method: "qcmc_logic.api.delivery_schedule_collaboration_v2.get_delivery_note_item_threshold"});
+		const threshold = Number(threshold_call.message) || 0;
 		const esc = value => frappe.utils.escape_html(value == null ? "" : String(value));
 		const displayQty = value => format_number(value);
 		const groups = (preview.groups || []).map(group => `
@@ -1295,7 +1442,13 @@ class DeliveryScheduleWorkbench {
 		const dialog = new frappe.ui.Dialog({
 			title: __("Review Draft Delivery Notes"),
 			size: "extra-large",
-			fields: [{fieldtype: "HTML", fieldname: "preview", options: `<div>${groups}${omitted}</div>`}],
+			fields: [
+				{fieldtype: "HTML", fieldname: "preview", options: `<div>${groups}${omitted}</div>`},
+				{fieldtype: "Check", fieldname: "split_notes", label: __("Split new Delivery Notes by item count"),
+					default: threshold > 0 && (preview.groups || []).some(group => group.items.filter(item => Number(item.qty_to_add) > 0).length > threshold) ? 1 : 0},
+				{fieldtype: "Int", fieldname: "items_per_note", label: __("Items per Delivery Note"),
+					default: threshold || 7, depends_on: "eval:doc.split_notes", mandatory_depends_on: "eval:doc.split_notes"},
+			],
 			primary_action_label: __("Create Draft Delivery Notes"),
 			primary_action: async () => {
 				const quantities = {};
@@ -1311,12 +1464,16 @@ class DeliveryScheduleWorkbench {
 					quantities[input.attr("data-dn-schedule-qty")] = qty;
 				});
 				if (invalid) return frappe.msgprint(__("Enter a positive DN quantity no greater than Logistics Confirmed and no lower than what is already on the Draft DN."));
+				const values = dialog.get_values();
+				if (!values) return;
+				if (values.split_notes && (!Number.isInteger(Number(values.items_per_note)) || Number(values.items_per_note) < 1))
+					return frappe.msgprint(__("Items per Delivery Note must be a positive whole number."));
 				dialog.disable_primary_action();
 				try {
 					const schedules = preview.schedules.map(entry => ({...entry, quantity: quantities[entry.schedule]}));
 					const result = await frappe.call({
 						method: "qcmc_logic.api.delivery_schedule_collaboration_v2.proceed_to_dr",
-						args: {schedules}, freeze: true,
+						args: {schedules, max_items_per_note: values.split_notes ? Number(values.items_per_note) : null}, freeze: true,
 						freeze_message: __("Creating Draft Delivery Note details..."),
 					});
 					if (!result.exc) { dialog.hide(); frappe.msgprint(result.message?.message || __("Draft Delivery Note details created.")); await this.refresh(); }

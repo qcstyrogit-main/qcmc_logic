@@ -101,12 +101,50 @@ class DeliveryNotePrintingWorkbench {
 		const row = this.rows.find(candidate => candidate.delivery_note === delivery_note);
 		if (!row) return;
 		const esc = value => frappe.utils.escape_html(String(value ?? ""));
-		const item_rows = row.items.map(item => `<tr><td><a href="/app/item/${encodeURIComponent(item.item_code)}">${esc(item.item_code)}</a></td><td>${esc(item.item_name)}</td><td class="text-right">${format_number(item.qty)}</td><td>${esc(item.warehouse)}</td></tr>`).join("");
-		const dialog = new frappe.ui.Dialog({title: __("Items in {0}", [row.delivery_note]), fields: [{fieldtype: "HTML", fieldname: "items_html"}]});
+		const item_rows = row.items.map(item => `<tr data-dn-detail="${esc(item.name)}">
+			<td><a href="/app/item/${encodeURIComponent(item.item_code)}">${esc(item.item_code)}</a><div>${esc(item.item_name)}</div></td>
+			<td class="text-right">${format_number(item.qty)}</td><td>${esc(item.warehouse)}</td>
+			<td><input type="date" class="form-control input-sm" data-manufacturing-field="custom_manufacture_date" value="${esc(item.custom_manufacture_date)}" aria-label="${esc(__("Manufacture Date for {0}", [item.item_code]))}"></td>
+			<td><input type="text" class="form-control input-sm" maxlength="140" data-manufacturing-field="custom_lot_number" value="${esc(item.custom_lot_number)}" aria-label="${esc(__("Lot Number for {0}", [item.item_code]))}"></td>
+			<td><input type="number" class="form-control input-sm text-right" min="0" step="any" data-manufacturing-field="custom_quantity" value="${esc(item.custom_quantity)}" aria-label="${esc(__("Manufacturing Quantity for {0}", [item.item_code]))}"></td>
+		</tr>`).join("");
+		const dialog = new frappe.ui.Dialog({
+			title: __("Items in {0}", [row.delivery_note]),
+			size: "extra-large",
+			fields: [{fieldtype: "HTML", fieldname: "items_html"}],
+			primary_action_label: __("Save Manufacturing Details"),
+			primary_action: async () => {
+				const details = [];
+				let invalid = false;
+				dialog.$wrapper.find("[data-dn-detail]").each((_, element) => {
+					const tr = $(element);
+					const get = field => tr.find(`[data-manufacturing-field="${field}"]`).val();
+					const quantity = get("custom_quantity");
+					if (quantity !== "" && (!Number.isFinite(Number(quantity)) || Number(quantity) < 0)) {
+						tr.find('[data-manufacturing-field="custom_quantity"]').addClass("is-invalid");
+						invalid = true;
+					}
+					details.push({name: tr.attr("data-dn-detail"), custom_manufacture_date: get("custom_manufacture_date"),
+						custom_lot_number: get("custom_lot_number"), custom_quantity: quantity});
+				});
+				if (invalid) return frappe.msgprint(__("Manufacturing quantity must be zero or greater."));
+				dialog.disable_primary_action();
+				try {
+					const result = await frappe.call({
+						method: "qcmc_logic.qcmc_logics.page.delivery_note_printing_workbench.delivery_note_printing_workbench.save_manufacturing_details",
+						args: {delivery_note, expected_modified: row.modified, details},
+						freeze: true, freeze_message: __("Saving manufacturing details..."),
+					});
+					if (!result.exc && result.message?.delivery_note === delivery_note) {
+						dialog.hide();
+						await this.refresh();
+					}
+				} finally { dialog.enable_primary_action(); }
+			},
+		});
 		dialog.$wrapper.addClass("dn-items-dialog");
-		dialog.fields_dict.items_html.$wrapper.html(`<div class="table-responsive"><table class="table table-bordered"><thead><tr><th>${__("Item Code")}</th><th>${__("Item Name")}</th><th class="text-right">${__("Quantity")}</th><th>${__("Warehouse")}</th></tr></thead><tbody>${item_rows}</tbody></table></div>`);
+		dialog.fields_dict.items_html.$wrapper.html(`<div class="table-responsive"><table class="table table-bordered"><thead><tr><th>${__("Item")}</th><th class="text-right">${__("DN Quantity")}</th><th>${__("Warehouse")}</th><th>${__("Manufacture Date")}</th><th>${__("Lot Number")}</th><th>${__("Manufacturing Quantity")}</th></tr></thead><tbody>${item_rows}</tbody></table></div>`);
 		dialog.show();
-		dialog.$wrapper.find(".modal-dialog").addClass("modal-lg");
 	}
 
 	assign_and_print(delivery_note) {
@@ -148,7 +186,11 @@ class DeliveryNotePrintingWorkbench {
 		let preview_started = false;
 		const dialog = new frappe.ui.Dialog({
 			title: __("Create Draft Invoice"),
-			fields: [{fieldname: "invoice_number", label: __("Invoice Number"), fieldtype: "Data", length: 10, reqd: 1}],
+			fields: [
+				{fieldname: "invoice_number", label: __("Invoice Number"), fieldtype: "Data", length: 10, reqd: 1},
+				{fieldname: "gr_number", label: __("GR Number"), fieldtype: "Data", length: 140,
+					description: __("Customer goods receipt reference, printed below the invoice items.")},
+			],
 			primary_action_label: __("Create and Preview"),
 			primary_action: values => {
 				const invoice_number = String(values.invoice_number || "").trim();
@@ -180,7 +222,7 @@ class DeliveryNotePrintingWorkbench {
 				};
 				frappe.call({
 					method: "qcmc_logic.qcmc_logics.page.delivery_note_printing_workbench.delivery_note_printing_workbench.create_sales_invoices",
-					args: {delivery_notes: [delivery_note], invoice_number},
+					args: {delivery_notes: [delivery_note], invoice_number, gr_number: values.gr_number || ""},
 					freeze: true,
 					freeze_message: __("Creating draft Sales Invoice…"),
 					callback: r => {
