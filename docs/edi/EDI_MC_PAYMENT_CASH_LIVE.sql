@@ -23,11 +23,13 @@ IF @amt+@cwt+@discount<>@allocation BEGIN RAISERROR('Cash plus CWT and discount 
 SET @siapply=@allocation-@cwt;
 
 IF @Post IS NULL OR @@TRANCOUNT<>0 OR @PaymentEntry NOT LIKE 'ACC-REC-%' BEGIN RAISERROR('Invalid live receipt request.',16,1); RETURN; END;
-SET @wh='MULTI';
+DECLARE @sourcewh varchar(140); SELECT @sourcewh=source_wh FROM #p;
+EXEC dbo.sp_EDI_ResolveFGWarehouse @SourceWarehouse=@sourcewh,@LegacyWarehouse=@wh OUTPUT;
+IF @wh IS NULL BEGIN RAISERROR('Unmapped receipt warehouse.',16,1); RETURN; END;
 DECLARE @ready bit,@tracked bit,@beforePaid decimal(22,2),@beforeCWT decimal(22,2),@beforePDC decimal(22,2),@sourceOutstanding decimal(22,2),@sourceRef varchar(140),@sourceDate datetime,@resource nvarchar(255);
 SET @ready=0; SET @tracked=0;
 SELECT @sourceOutstanding=sioutstanding,@sourceRef=ref,@sourceDate=dt FROM #p;
-IF EXISTS(SELECT 1 FROM dbo.tEDISettings s CROSS JOIN #p p WHERE s.IntegrationName='PaymentEntry_MC_LIVE' AND s.Enabled=1 AND p.dt>=s.CutoverDate AND s.LegacyWarehouse=@wh AND s.SourceWarehouse='FG - MC1' AND (s.PilotOrder IS NULL OR EXISTS(SELECT 1 FROM dbo.tSIHed h JOIN dbo.tDRHed d ON d.cDRNo=h.cDRNo WHERE h.cSINo=@si AND d.cSONo=s.PilotOrder))) AND LOWER(SYSTEM_USER) NOT IN ('qcedsa0'+CHAR(92)+'eryk','qcedsa0'+CHAR(92)+'francisd','qcedsa0'+CHAR(92)+'aljor','qcedsa0'+CHAR(92)+'kevin','qcedsa0'+CHAR(92)+'migs') SET @ready=1;
+IF EXISTS(SELECT 1 FROM dbo.tEDISettings s CROSS JOIN #p p WHERE s.IntegrationName='PaymentEntry_MC_LIVE' AND s.Enabled=1 AND p.dt>=s.CutoverDate AND s.LegacyWarehouse=@wh AND s.SourceWarehouse=@sourcewh AND (s.PilotOrder IS NULL OR EXISTS(SELECT 1 FROM dbo.tSIHed h JOIN dbo.tDRHed d ON d.cDRNo=h.cDRNo WHERE h.cSINo=@si AND d.cSONo=s.PilotOrder))) AND LOWER(SYSTEM_USER) NOT IN ('qcedsa0'+CHAR(92)+'eryk','qcedsa0'+CHAR(92)+'francisd','qcedsa0'+CHAR(92)+'aljor','qcedsa0'+CHAR(92)+'kevin','qcedsa0'+CHAR(92)+'migs') SET @ready=1;
 IF EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='SalesInvoice_MC_LIVE' AND DocumentNo=@sourceSI AND Status='Synced' AND LastAction IN ('INSERT','SKIP') AND LEFT(SyncedSnapshot,CHARINDEX('|',SyncedSnapshot+'|')-1)=@si)
 AND (SELECT COUNT(*) FROM dbo.tSIHed WHERE cSINo=@si AND cCustCode=@cust AND cstatus='ACTIVE' AND cSItype='CH' AND cWHCode=@wh AND nSIAmt=@gross AND ISNULL(isFOB,0)=0)=1 SET @tracked=1;
 SELECT @sm=cSMCode,@beforePaid=nPaidAmt,@beforePDC=nPDCamt,@beforeCWT=nEVAT FROM dbo.tSIHed WHERE cSINo=@si AND cCustCode=@cust;
@@ -43,7 +45,7 @@ IF @lock<0 RAISERROR('Receipt lock unavailable.',16,1);
 SET @resource='EDI_LIVE_SI_'+UPPER(@si);
 EXEC @lock=sys.sp_getapplock @Resource=@resource,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=10000;
 IF @lock<0 RAISERROR('Invoice lock unavailable.',16,1);
-IF NOT EXISTS(SELECT 1 FROM dbo.tEDISettings s WITH(UPDLOCK,HOLDLOCK) WHERE s.IntegrationName='PaymentEntry_MC_LIVE' AND s.Enabled=1 AND @sourceDate>=s.CutoverDate AND s.LegacyWarehouse=@wh AND s.SourceWarehouse='FG - MC1' AND (s.PilotOrder IS NULL OR EXISTS(SELECT 1 FROM dbo.tSIHed h JOIN dbo.tDRHed d ON d.cDRNo=h.cDRNo WHERE h.cSINo=@si AND d.cSONo=s.PilotOrder))) RAISERROR('Receipt posting disabled.',16,1);
+IF NOT EXISTS(SELECT 1 FROM dbo.tEDISettings s WITH(UPDLOCK,HOLDLOCK) WHERE s.IntegrationName='PaymentEntry_MC_LIVE' AND s.Enabled=1 AND @sourceDate>=s.CutoverDate AND s.LegacyWarehouse=@wh AND s.SourceWarehouse=@sourcewh AND (s.PilotOrder IS NULL OR EXISTS(SELECT 1 FROM dbo.tSIHed h JOIN dbo.tDRHed d ON d.cDRNo=h.cDRNo WHERE h.cSINo=@si AND d.cSONo=s.PilotOrder))) RAISERROR('Receipt posting disabled.',16,1);
 IF NOT EXISTS(SELECT 1 FROM dbo.tEDITransaction WITH(UPDLOCK,HOLDLOCK) WHERE IntegrationName='SalesInvoice_MC_LIVE' AND DocumentNo=@sourceSI AND Status='Synced' AND LastAction IN ('INSERT','SKIP') AND LEFT(SyncedSnapshot,CHARINDEX('|',SyncedSnapshot+'|')-1)=@si) OR (SELECT COUNT(*) FROM dbo.tSIHed WITH(UPDLOCK,HOLDLOCK) WHERE cSINo=@si AND cCustCode=@cust AND cstatus='ACTIVE' AND cSItype='CH' AND cWHCode=@wh AND nSIAmt=@gross AND ISNULL(isFOB,0)=0)<>1 RAISERROR('Tracked live invoice mismatch.',16,1);
 SELECT @sm=cSMCode,@beforePaid=nPaidAmt,@beforePDC=nPDCamt,@beforeCWT=nEVAT FROM dbo.tSIHed WHERE cSINo=@si;
 CREATE TABLE #num(LegacyDocumentNo varchar(10),EDIAction varchar(20));
@@ -79,6 +81,13 @@ IF NOT EXISTS(SELECT 1 FROM dbo.tORDet WHERE cORNo=@or AND cCheckNo=@instrument 
 IF EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='PaymentEntry_MC_LIVE' AND DocumentNo=@PaymentEntry) UPDATE dbo.tEDITransaction SET SyncedSnapshot=@or,LastAction='INSERT',Status='Synced',LastSyncDate=GETDATE(),LastAttemptDate=GETDATE(),RetryCount=0,ErrorMessage=NULL WHERE IntegrationName='PaymentEntry_MC_LIVE' AND DocumentNo=@PaymentEntry;
 ELSE INSERT dbo.tEDITransaction(IntegrationName,DocumentNo,SyncedSnapshot,LastAction,Status,LastSyncDate,LastAttemptDate,RetryCount) VALUES('PaymentEntry_MC_LIVE',@PaymentEntry,@or,'INSERT','Synced',GETDATE(),GETDATE(),0);
 INSERT dbo.tEDITransactionLog(IntegrationName,DocumentNo,Action,Status,LogDate,Message) VALUES('PaymentEntry_MC_LIVE',@PaymentEntry,'INSERT','Synced',GETDATE(),'Native trigger-backed cash receipt');
+IF @cwt=0 AND @discount=0
+BEGIN
+DECLARE @appSnapshot nvarchar(max);
+SELECT @appSnapshot=CONVERT(nvarchar(max),(SELECT RTRIM(cDocNo) doc,nAmtApplied amt,dDocDate docdate,nDocBalance balance,nnetamt net,dApplied applied,cAppBy appby,ccustcode cust,csmcode sm FROM dbo.tORDet2 WHERE cORNo=@or AND cCheckNo=@instrument ORDER BY cDocNo FOR XML RAW('app'),ROOT('applications'),TYPE));
+IF EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='ORApplications_MC_LIVE' AND DocumentNo=@PaymentEntry) RAISERROR('Unexpected prior application snapshot.',16,1);
+INSERT dbo.tEDITransaction(IntegrationName,DocumentNo,SyncedSnapshot,LastAction,Status,LastSyncDate,LastAttemptDate,RetryCount) VALUES('ORApplications_MC_LIVE',@PaymentEntry,@appSnapshot,'INSERT','Synced',GETDATE(),GETDATE(),0);
+END;
 COMMIT; SELECT 'INSERT' EDIAction,@or LegacyOR,@cm LegacyCM;
 END TRY BEGIN CATCH IF XACT_STATE()<>0 ROLLBACK; SET @err=ERROR_MESSAGE(); RAISERROR('%s',16,1,@err); END CATCH;
 END

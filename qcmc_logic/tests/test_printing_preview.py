@@ -4,20 +4,56 @@ import sys
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
+from jinja2 import Environment
 
 import frappe
 
 from qcmc_logic.api import delivery_printing_service as printing
+from qcmc_logic.patches.print_delivery_note_manufacturing_detail_rows import NEW_ROWS
+from qcmc_logic.patches import migrate_delivery_note_manufacturing_details as migration
 
 
 class TestPrintingPreview(TestCase):
+	def test_legacy_manufacturing_values_are_copied_before_field_removal(self):
+		legacy = frappe._dict(name="DNI-1", parent="DN-1", idx=1, item_code="ITEM-1",
+			custom_manufacture_date="2026-12-09", custom_lot_number="LOT-1",
+			custom_quantity=4, docstatus=0)
+		order = []
+		child = MagicMock()
+		child.db_insert.side_effect = lambda: order.append("copied")
+		with patch.object(migration.frappe, "db", MagicMock(
+			has_column=MagicMock(return_value=True), sql=MagicMock(return_value=[legacy]),
+			get_value=MagicMock(return_value=None), exists=MagicMock(return_value=False))), \
+			patch.object(migration.frappe, "get_doc", return_value=child) as get_doc, \
+			patch.object(migration.frappe, "clear_cache"), \
+			patch.object(migration, "delete_custom_fields", side_effect=lambda *args: order.append("removed")):
+			migration.execute()
+		self.assertEqual(order, ["copied", "removed"])
+		self.assertEqual(get_doc.call_args.args[0]["delivery_note_item"], "DNI-1")
+		self.assertEqual(get_doc.call_args.args[0]["lot_no"], "LOT-1")
+
+	def test_prints_lot_first_and_only_rows_with_lot_or_jo(self):
+		item = SimpleNamespace(name="DNI-1", custom_lot_number=None)
+		details = [
+			SimpleNamespace(delivery_note_item="DNI-1", lot_no="LOT-1", jo_no="JO-1", mfg_date=None, qty=2),
+			SimpleNamespace(delivery_note_item="DNI-1", lot_no="", jo_no="JO-2", mfg_date=None, qty=3),
+			SimpleNamespace(delivery_note_item="DNI-1", lot_no="", jo_no="", mfg_date=None, qty=4),
+		]
+		html = Environment().from_string(NEW_ROWS).render(doc=SimpleNamespace(
+			items=[item], custom_manufacturing_details=details))
+		self.assertIn("LOT-1", html)
+		self.assertIn("JO-2", html)
+		self.assertNotIn("JO-1", html)
+		self.assertNotIn(">4<", html)
+
 	def test_manufacturing_details_save_only_on_current_printable_draft(self):
-		item = frappe._dict(name="DNI-1", custom_manufacture_date=None, custom_lot_number=None,
-			custom_quantity=None)
+		item = frappe._dict(name="DNI-1", item_code="ITEM-1")
 		doc = MagicMock()
 		doc.name, doc.modified, doc.items = "DN-1", "current", [item]
-		details = [{"name": "DNI-1", "custom_manufacture_date": "2026-12-09",
-			"custom_lot_number": "LOT-1", "custom_quantity": "4"}]
+		details = [{"name": "DNI-1", "manufacturing_details": [
+			{"mfg_date": "2026-12-09", "lot_no": "LOT-1", "jo_no": "JO-1", "qty": "4"},
+			{"mfg_date": "2026-12-10", "lot_no": "", "jo_no": "JO-2", "qty": "2"},
+		]}]
 		with (patch.object(printing, "_get_locked_delivery_note", return_value=doc),
 			patch.object(printing, "_validate_delivery_note"),
 			patch.object(printing, "_is_v2_printing_draft", return_value=True)):
@@ -26,8 +62,10 @@ class TestPrintingPreview(TestCase):
 			doc.save.assert_not_called()
 			result = printing.save_manufacturing_details("DN-1", "current", details)
 		self.assertEqual(result["delivery_note"], "DN-1")
-		self.assertEqual((item.custom_manufacture_date, item.custom_lot_number, item.custom_quantity),
-			("2026-12-09", "LOT-1", 4.0))
+		doc.set.assert_called_once_with("custom_manufacturing_details", [])
+		self.assertEqual(doc.append.call_count, 2)
+		self.assertEqual(doc.append.call_args_list[0].args[1]["lot_no"], "LOT-1")
+		self.assertEqual(doc.append.call_args_list[1].args[1]["jo_no"], "JO-2")
 		doc.save.assert_called_once_with(ignore_permissions=True)
 
 	def setUp(self):

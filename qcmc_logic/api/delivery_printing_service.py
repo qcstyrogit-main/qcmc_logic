@@ -81,7 +81,8 @@ def get_workbench_data(filters=None):
 		return {"rows": [], "message": _("Select a company and delivery date.")}
 	doc_names = frappe.get_list(
 		"Delivery Note",
-		filters={"company": filters.company, "docstatus": 0},
+		filters={"company": filters.company, "docstatus": 0,
+			"workflow_state": "Draft", "posting_date": ["<=", filters.delivery_date]},
 		fields=["name"],
 		order_by="modified asc",
 		page_length=0,
@@ -98,28 +99,23 @@ def get_workbench_data(filters=None):
 				_validate_warehouse_access(item.warehouse)
 		except frappe.PermissionError:
 			continue
+		details_by_item = {}
+		for detail in doc.get("custom_manufacturing_details") or []:
+			details_by_item.setdefault(detail.delivery_note_item, []).append({
+				"mfg_date": str(detail.mfg_date or ""), "lot_no": detail.lot_no or "",
+				"jo_no": detail.jo_no or "", "qty": detail.qty,
+			})
 		items = []
 		for item in doc.items:
+			manufacturing_details = details_by_item.get(item.name, [])
 			items.append({"name": item.name, "item_code": item.item_code, "item_name": item.item_name,
 				"qty": item.qty, "warehouse": item.warehouse,
-				"custom_manufacture_date": str(item.get("custom_manufacture_date") or ""),
-				"custom_lot_number": item.get("custom_lot_number") or "",
-				"custom_quantity": item.get("custom_quantity")})
+				"manufacturing_details": manufacturing_details})
 		delivery_note_date = str(doc.posting_date or doc.get("posting_date") or "")
 		if not items or not delivery_note_date or delivery_note_date > str(filters.delivery_date):
 			continue
 		if filters.get("warehouse") and not any(item["warehouse"] == filters.warehouse for item in items):
 			continue
-		invoice_rows = frappe.db.sql("""
-			SELECT DISTINCT si.name, si.docstatus
-			FROM `tabSales Invoice Item` sii JOIN `tabSales Invoice` si ON si.name = sii.parent
-			WHERE sii.delivery_note = %s AND si.docstatus < 2
-			ORDER BY si.creation
-		""", doc.name, as_dict=True)
-		invoices = [
-			{"name": row.name, "status": _( "Draft") if row.docstatus == 0 else _("Submitted")}
-			for row in invoice_rows if frappe.has_permission("Sales Invoice", "read", row.name)
-		]
 		rows.append({
 			"delivery_note": doc.name,
 			"delivery_note_date": delivery_note_date,
@@ -128,15 +124,32 @@ def get_workbench_data(filters=None):
 			"customer_name": doc.customer_name,
 			"item_count": len(items),
 			"items": items,
-			"invoices": invoices,
+			"invoices": [],
 			"modified": str(doc.modified),
 		})
+	if rows:
+		invoice_rows = frappe.db.sql("""
+			SELECT DISTINCT sii.delivery_note, si.name, si.docstatus, si.creation
+			FROM `tabSales Invoice Item` sii JOIN `tabSales Invoice` si ON si.name = sii.parent
+			WHERE sii.delivery_note IN %(delivery_notes)s AND si.docstatus < 2
+			ORDER BY si.creation
+		""", {"delivery_notes": tuple(row["delivery_note"] for row in rows)}, as_dict=True)
+		invoices_by_note = {row["delivery_note"]: [] for row in rows}
+		invoice_access = {}
+		for invoice in invoice_rows:
+			if invoice.name not in invoice_access:
+				invoice_access[invoice.name] = frappe.has_permission("Sales Invoice", "read", invoice.name)
+			if invoice_access[invoice.name]:
+				invoices_by_note[invoice.delivery_note].append({"name": invoice.name,
+					"status": _("Draft") if invoice.docstatus == 0 else _("Submitted")})
+		for row in rows:
+			row["invoices"] = invoices_by_note[row["delivery_note"]]
 	return {"rows": rows, "message": _("{0} Delivery Note(s) ready for DR printing.").format(len(rows))}
 
 
 @frappe.whitelist(methods=["POST"])
 def save_manufacturing_details(delivery_note, expected_modified, details):
-	"""Save only the three DR manufacturing fields on a printable draft."""
+	"""Save multiple manufacturing rows per Delivery Note item on a printable draft."""
 	from decimal import Decimal, InvalidOperation
 	from frappe.utils import getdate
 
@@ -153,38 +166,50 @@ def save_manufacturing_details(delivery_note, expected_modified, details):
 		doc.check_permission("write")
 	items = {item.name: item for item in doc.items}
 	seen = set()
+	validated = []
 	for entry in details:
 		if not isinstance(entry, dict) or entry.get("name") not in items or entry["name"] in seen:
 			frappe.throw(_("Delivery Note item list changed. Refresh and reopen View Details."))
 		seen.add(entry["name"])
-		if set(entry) != {"name", "custom_manufacture_date", "custom_lot_number", "custom_quantity"}:
+		if set(entry) != {"name", "manufacturing_details"} or not isinstance(entry["manufacturing_details"], list):
 			frappe.throw(_("Only manufacturing details can be changed here."))
 		item = items[entry["name"]]
-		date = (entry["custom_manufacture_date"] or "").strip()
-		if date:
-			try:
-				if str(getdate(date)) != date:
-					raise ValueError
-			except (TypeError, ValueError):
-				frappe.throw(_("Enter a valid manufacture date in YYYY-MM-DD format."))
-		lot = (entry["custom_lot_number"] or "").strip()
-		if len(lot) > 140:
-			frappe.throw(_("Lot Number cannot exceed 140 characters."))
-		quantity = entry["custom_quantity"]
-		if quantity in (None, ""):
-			quantity = None
-		else:
-			try:
-				quantity = Decimal(str(quantity))
-			except (InvalidOperation, ValueError):
-				frappe.throw(_("Enter a valid manufacturing quantity."))
-			if not quantity.is_finite() or quantity < 0:
-				frappe.throw(_("Manufacturing quantity must be zero or greater."))
-		item.custom_manufacture_date = date or None
-		item.custom_lot_number = lot or None
-		item.custom_quantity = float(quantity) if quantity is not None else None
+		if len(entry["manufacturing_details"]) > 100:
+			frappe.throw(_("Too many manufacturing rows for one item."))
+		for detail in entry["manufacturing_details"]:
+			if not isinstance(detail, dict) or set(detail) != {"mfg_date", "lot_no", "jo_no", "qty"}:
+				frappe.throw(_("Only manufacturing details can be changed here."))
+			date = str(detail["mfg_date"] or "").strip()
+			if date:
+				try:
+					if str(getdate(date)) != date:
+						raise ValueError
+				except (TypeError, ValueError):
+					frappe.throw(_("Enter a valid MFG Date in YYYY-MM-DD format."))
+			lot = str(detail["lot_no"] or "").strip()
+			jo = str(detail["jo_no"] or "").strip()
+			if not lot and not jo:
+				frappe.throw(_("Enter a LOT NO or JO NO for each manufacturing row."))
+			if len(lot) > 140 or len(jo) > 140:
+				frappe.throw(_("LOT NO and JO NO cannot exceed 140 characters."))
+			quantity = detail["qty"]
+			if quantity in (None, ""):
+				quantity = None
+			else:
+				try:
+					quantity = Decimal(str(quantity))
+				except (InvalidOperation, ValueError):
+					frappe.throw(_("Enter a valid manufacturing quantity."))
+				if not quantity.is_finite() or quantity < 0:
+					frappe.throw(_("Manufacturing quantity must be zero or greater."))
+			validated.append({"delivery_note_item": item.name, "item": item.item_code,
+				"mfg_date": date or None, "lot_no": lot or None, "jo_no": jo or None,
+				"qty": float(quantity) if quantity is not None else None})
 	if seen != set(items):
 		frappe.throw(_("Delivery Note item list changed. Refresh and reopen View Details."))
+	doc.set("custom_manufacturing_details", [])
+	for detail in validated:
+		doc.append("custom_manufacturing_details", detail)
 	if v2_draft:
 		doc.save(ignore_permissions=True)
 	else:

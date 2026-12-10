@@ -15,7 +15,7 @@ SELECT TOP 1 @co=company,@cust=cust,@dr=originalDR,@rdn=rdn,@si=originalSIno,@am
 
 DECLARE @sourcewh varchar(140),@originalwh varchar(10),@sourceSI varchar(140),@originalDN varchar(140),@grade char(1),@ready bit,@tracked bit,@resource nvarchar(255);
 SELECT TOP 1 @sourcewh=originalwh,@sourceSI=originalSI,@originalDN=originalDN FROM #src;
-SET @originalwh=CASE @sourcewh WHEN 'FG - MC1' THEN 'MULTI' END;
+EXEC dbo.sp_EDI_ResolveFGWarehouse @SourceWarehouse=@sourcewh,@LegacyWarehouse=@originalwh OUTPUT;
 SET @grade=@ConfirmedGrade;
 SET @ready=0; SET @tracked=0;
 IF @Post IS NULL OR @@TRANCOUNT<>0 OR @originalwh IS NULL BEGIN RAISERROR('Unsupported original warehouse or posting request.',16,1); RETURN; END;
@@ -46,8 +46,32 @@ SELECT @sr=LegacyDocumentNo FROM #num;
 IF @sr IS NULL OR EXISTS(SELECT 1 FROM dbo.tEDIReceivableDocumentMap WHERE LegacyDocumentNo=@sr AND (SourceCompany<>@co OR SourceDocType<>'LIVE:Sales Invoice' OR SourceDocumentNo<>@CreditNote OR SourceDetailKey<>@rdn OR LegacyDocType<>'SR')) RAISERROR('Return number ownership mismatch.',16,1);
 IF EXISTS(SELECT 1 FROM dbo.tSaleRetHed WHERE cSRNo=@sr)
 BEGIN
-IF NOT EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='SalesReturn_MC_LIVE' AND DocumentNo=@CreditNote AND Status='Synced' AND LastAction='INSERT' AND SyncedSnapshot=@sr+'|'+@dr+'|'+@si) OR (SELECT COUNT(*) FROM dbo.tSaleRetHed WHERE cSRNo=@sr AND DRNo=@dr AND cCustCode=@cust AND cSMCode=@sm AND cWhouse=@wh AND nsramt=@amt AND nPaidAmt=0 AND nPDCamt=0 AND cstatus='ACTIVE' AND dSRDate=@dt)<>1 OR (SELECT COUNT(*) FROM dbo.tSaleRetDet WHERE cSRNo=@sr)<>(SELECT COUNT(*) FROM #src) OR EXISTS(SELECT 1 FROM #src x WHERE NOT EXISTS(SELECT 1 FROM dbo.tSaleRetDet d WHERE d.cSRNo=@sr AND d.cProdcode=x.item COLLATE DATABASE_DEFAULT AND d.cGood=@grade AND d.nQty=-x.qty AND d.nprice=x.rate AND d.ntotal=-x.amount AND d.cLoccode='OLD' AND d.cLotnumber='OLD')) OR EXISTS(SELECT 1 FROM dbo.tSaleRetDet2 WHERE cSRNo=@sr) RAISERROR('Tracked return differs or is applied.',16,1);
-COMMIT; SELECT 'SKIP' EDIAction,@sr LegacySR; RETURN;
+IF NOT EXISTS(SELECT 1 FROM dbo.tEDITransaction WITH(UPDLOCK,HOLDLOCK) WHERE IntegrationName='SalesReturn_MC_LIVE' AND DocumentNo=@CreditNote AND Status='Synced' AND LastAction IN ('INSERT','UPDATE') AND SyncedSnapshot=@sr+'|'+@dr+'|'+@si) OR (SELECT COUNT(*) FROM dbo.tSaleRetHed WITH(UPDLOCK,HOLDLOCK) WHERE cSRNo=@sr AND DRNo=@dr AND cCustCode=@cust AND cSMCode=@sm AND cWhouse=@wh AND nPaidAmt=0 AND nPDCamt=0 AND cstatus='ACTIVE' AND dSRDate=@dt AND cuserid='EDI')<>1 OR EXISTS(SELECT 1 FROM dbo.tSaleRetDet2 WHERE cSRNo=@sr) OR EXISTS(SELECT 1 FROM dbo.tORDet2 WHERE cDocType='SR' AND cDocNo=@sr) RAISERROR('Return identity or applications require review.',16,1);
+IF EXISTS(SELECT 1 FROM dbo.tSaleRetDet WITH(UPDLOCK,HOLDLOCK) WHERE cSRNo=@sr AND (cGood<>@grade OR cLoccode<>'OLD' OR cLotnumber<>'OLD')) RAISERROR('Changed grade/location/lot requires amendment review.',16,1);
+DECLARE @oldDetail nvarchar(max),@newDetail nvarchar(max),@priorDetail nvarchar(max),@dItem varchar(10),@dDesc varchar(60),@dUom varchar(6),@dQty decimal(22,2),@dRate decimal(22,4),@dAction varchar(10);
+SELECT @oldDetail=CONVERT(nvarchar(max),(SELECT RTRIM(cProdcode) item,cGood grade,RTRIM(cLoccode) loc,RTRIM(cLotnumber) lot,RTRIM(cProdDesc) descr,RTRIM(cUnit) uom,nQty qty,nprice rate,ntotal amount FROM dbo.tSaleRetDet WHERE cSRNo=@sr ORDER BY cProdcode,cGood,cLoccode,cLotnumber FOR XML RAW('line'),ROOT('details'),TYPE));
+SELECT @priorDetail=SyncedSnapshot FROM dbo.tEDITransaction WITH(UPDLOCK,HOLDLOCK) WHERE IntegrationName='ReturnDetails_MC_LIVE' AND DocumentNo=@CreditNote AND Status='Synced';
+IF @priorDetail IS NULL OR @priorDetail<>@oldDetail RAISERROR('Prior return snapshot missing or legacy drift.',16,1);
+IF EXISTS(SELECT 1 FROM #src x JOIN dbo.tSaleRetDet d ON d.cSRNo=@sr AND d.cProdcode=x.item COLLATE DATABASE_DEFAULT WHERE d.cUnit<>x.uom COLLATE DATABASE_DEFAULT) RAISERROR('Changed return unit requires amendment review.',16,1);
+IF EXISTS(SELECT 1 FROM #src x JOIN dbo.tDRDet d ON d.cDRNo=@dr AND d.cProdCode=x.item COLLATE DATABASE_DEFAULT WHERE d.nqty<-x.qty+ISNULL((SELECT SUM(z.nQty) FROM dbo.tSaleRetDet z JOIN dbo.tSaleRetHed h ON h.cSRNo=z.cSRNo WHERE h.DRNo=@dr AND h.cstatus='ACTIVE' AND h.cSRNo<>@sr AND z.cProdcode=d.cProdCode),0)) RAISERROR('Cumulative return exceeds original DR.',16,1);
+DECLARE delta CURSOR LOCAL FAST_FORWARD FOR SELECT COALESCE(x.item COLLATE DATABASE_DEFAULT,d.cProdcode),x.descr,x.uom,-x.qty,x.rate,CASE WHEN x.item IS NULL THEN 'DELETE' WHEN d.cProdcode IS NULL THEN 'INSERT' ELSE 'UPDATE' END FROM #src x FULL OUTER JOIN (SELECT cProdcode,cProdDesc,cUnit,nQty,nprice FROM dbo.tSaleRetDet WHERE cSRNo=@sr AND cGood=@grade AND cLoccode='OLD' AND cLotnumber='OLD') d ON d.cProdcode=x.item COLLATE DATABASE_DEFAULT WHERE x.item IS NULL OR d.cProdcode IS NULL OR d.nQty<>-x.qty OR d.nprice<>x.rate OR RTRIM(d.cProdDesc)<>RTRIM(x.descr) COLLATE DATABASE_DEFAULT ORDER BY CASE WHEN x.item IS NULL THEN 0 WHEN -x.qty<d.nQty THEN 1 ELSE 2 END,COALESCE(x.item COLLATE DATABASE_DEFAULT,d.cProdcode);
+OPEN delta; FETCH NEXT FROM delta INTO @dItem,@dDesc,@dUom,@dQty,@dRate,@dAction;
+WHILE @@FETCH_STATUS=0 BEGIN
+IF @dAction='DELETE' DELETE dbo.tSaleRetDet WHERE cSRNo=@sr AND cProdcode=@dItem AND cGood=@grade AND cLoccode='OLD' AND cLotnumber='OLD';
+ELSE IF @dAction='UPDATE' UPDATE dbo.tSaleRetDet SET cProdDesc=@dDesc,nQty=@dQty,nprice=@dRate WHERE cSRNo=@sr AND cProdcode=@dItem AND cGood=@grade AND cLoccode='OLD' AND cLotnumber='OLD';
+ELSE INSERT dbo.tSaleRetDet(cSRNo,cProdcode,cGood,cProdDesc,cUnit,nQty,nprice,cRemarks,cLoccode,cLotnumber) VALUES(@sr,@dItem,@grade,@dDesc,@dUom,@dQty,@dRate,'','OLD','OLD');
+IF @@ROWCOUNT<>1 RAISERROR('Return detail delta row mismatch.',16,1);
+FETCH NEXT FROM delta INTO @dItem,@dDesc,@dUom,@dQty,@dRate,@dAction;
+END;
+CLOSE delta; DEALLOCATE delta;
+IF NOT EXISTS(SELECT 1 FROM dbo.tSaleRetHed WHERE cSRNo=@sr AND nsramt=@amt AND nPaidAmt=0 AND nPDCamt=0) OR (SELECT COUNT(*) FROM dbo.tSaleRetDet WHERE cSRNo=@sr)<>(SELECT COUNT(*) FROM #src) OR EXISTS(SELECT 1 FROM #src x WHERE NOT EXISTS(SELECT 1 FROM dbo.tSaleRetDet d WHERE d.cSRNo=@sr AND d.cProdcode=x.item COLLATE DATABASE_DEFAULT AND d.cGood=@grade AND d.cLoccode='OLD' AND d.cLotnumber='OLD' AND d.nQty=-x.qty AND d.nprice=x.rate AND d.ntotal=-x.amount)) RAISERROR('Native return delta mismatch.',16,1);
+SELECT @newDetail=CONVERT(nvarchar(max),(SELECT RTRIM(cProdcode) item,cGood grade,RTRIM(cLoccode) loc,RTRIM(cLotnumber) lot,RTRIM(cProdDesc) descr,RTRIM(cUnit) uom,nQty qty,nprice rate,ntotal amount FROM dbo.tSaleRetDet WHERE cSRNo=@sr ORDER BY cProdcode,cGood,cLoccode,cLotnumber FOR XML RAW('line'),ROOT('details'),TYPE));
+IF @newDetail<>@oldDetail BEGIN
+UPDATE dbo.tEDITransaction SET SyncedSnapshot=@newDetail,LastAction='UPDATE',LastSyncDate=GETDATE(),LastAttemptDate=GETDATE() WHERE IntegrationName='ReturnDetails_MC_LIVE' AND DocumentNo=@CreditNote;
+UPDATE dbo.tEDITransaction SET LastAction='UPDATE',LastSyncDate=GETDATE(),LastAttemptDate=GETDATE() WHERE IntegrationName='SalesReturn_MC_LIVE' AND DocumentNo=@CreditNote;
+INSERT dbo.tEDITransactionLog(IntegrationName,DocumentNo,Action,Status,LogDate,Message) VALUES('SalesReturn_MC_LIVE',@CreditNote,'UPDATE','Synced',GETDATE(),'Native return detail delta');
+END;
+COMMIT; SELECT CASE WHEN @newDetail=@oldDetail THEN 'SKIP' ELSE 'UPDATE' END EDIAction,@sr LegacySR; RETURN 10;
 END;
 IF EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='SalesReturn_MC_LIVE' AND DocumentNo=@CreditNote AND Status='Synced') OR EXISTS(SELECT 1 FROM dbo.tSaleRetHed_EDI WHERE cSRNo=@sr) OR EXISTS(SELECT 1 FROM dbo.tSaleRetDet WHERE cSRNo=@sr) OR EXISTS(SELECT 1 FROM dbo.tSaleRetDet2 WHERE cSRNo=@sr) RAISERROR('Missing tracked return or collision.',16,1);
 IF EXISTS(SELECT 1 FROM #src x JOIN dbo.tDRDet d ON d.cDRNo=@dr AND d.cProdCode=x.item COLLATE DATABASE_DEFAULT WHERE d.nqty<-x.qty+ISNULL((SELECT SUM(z.nQty) FROM dbo.tSaleRetDet z JOIN dbo.tSaleRetHed h ON h.cSRNo=z.cSRNo WHERE h.DRNo=@dr AND h.cstatus='ACTIVE' AND z.cProdcode=d.cProdCode),0)) RAISERROR('Cumulative return exceeds original DR.',16,1);
@@ -64,6 +88,12 @@ IF NOT EXISTS(SELECT 1 FROM dbo.tSaleRetHed WHERE cSRNo=@sr AND nsramt=@amt AND 
 IF EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='SalesReturn_MC_LIVE' AND DocumentNo=@CreditNote) UPDATE dbo.tEDITransaction SET SyncedSnapshot=@sr+'|'+@dr+'|'+@si,LastAction='INSERT',Status='Synced',LastSyncDate=GETDATE(),LastAttemptDate=GETDATE(),RetryCount=0,ErrorMessage=NULL WHERE IntegrationName='SalesReturn_MC_LIVE' AND DocumentNo=@CreditNote;
 ELSE INSERT dbo.tEDITransaction(IntegrationName,DocumentNo,SyncedSnapshot,LastAction,Status,LastSyncDate,LastAttemptDate,RetryCount) VALUES('SalesReturn_MC_LIVE',@CreditNote,@sr+'|'+@dr+'|'+@si,'INSERT','Synced',GETDATE(),GETDATE(),0);
 INSERT dbo.tEDITransactionLog(IntegrationName,DocumentNo,Action,Status,LogDate,Message) VALUES('SalesReturn_MC_LIVE',@CreditNote,'INSERT','Synced',GETDATE(),'Native trigger-backed physical return');
-COMMIT; SELECT 'INSERT' EDIAction,@sr LegacySR;
+DECLARE @initialDetail nvarchar(max);
+SELECT @initialDetail=CONVERT(nvarchar(max),(SELECT RTRIM(cProdcode) item,cGood grade,RTRIM(cLoccode) loc,RTRIM(cLotnumber) lot,RTRIM(cProdDesc) descr,RTRIM(cUnit) uom,nQty qty,nprice rate,ntotal amount FROM dbo.tSaleRetDet WHERE cSRNo=@sr ORDER BY cProdcode,cGood,cLoccode,cLotnumber FOR XML RAW('line'),ROOT('details'),TYPE));
+IF EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='ReturnDetails_MC_LIVE' AND DocumentNo=@CreditNote) RAISERROR('Unexpected return detail snapshot.',16,1);
+INSERT dbo.tEDITransaction(IntegrationName,DocumentNo,SyncedSnapshot,LastAction,Status,LastSyncDate,LastAttemptDate,RetryCount) VALUES('ReturnDetails_MC_LIVE',@CreditNote,@initialDetail,'INSERT','Synced',GETDATE(),GETDATE(),0);
+IF EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='CreditApplications_MC_LIVE' AND DocumentNo=@CreditNote) RAISERROR('Unexpected credit application snapshot.',16,1);
+INSERT dbo.tEDITransaction(IntegrationName,DocumentNo,SyncedSnapshot,LastAction,Status,LastSyncDate,LastAttemptDate,RetryCount) VALUES('CreditApplications_MC_LIVE',@CreditNote,N'<applications/>','INSERT','Synced',GETDATE(),GETDATE(),0);
+COMMIT; SELECT 'INSERT' EDIAction,@sr LegacySR; RETURN 10;
 END TRY BEGIN CATCH IF XACT_STATE()<>0 ROLLBACK; SET @err=ERROR_MESSAGE(); RAISERROR('%s',16,1,@err); END CATCH;
 END

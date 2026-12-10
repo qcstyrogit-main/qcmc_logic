@@ -30,10 +30,18 @@ class DeliveryNotePrintingWorkbench {
 	}
 
 	make_filter(fieldname, label, fieldtype, options) {
-		return frappe.ui.form.make_control({parent: this.$filters.find(`[data-field="${fieldname}"]`), df: {fieldname, label: __(label), fieldtype, options, default: this.filters[fieldname], reqd: fieldname !== "warehouse", get_query: fieldname === "warehouse" ? () => ({filters: {company: this.filters.company, is_group: 0, custom_is_province: 0}}) : undefined, change: () => {this.filters[fieldname] = this[fieldname].get_value(); this.refresh();}}, render_input: true});
+		return frappe.ui.form.make_control({parent: this.$filters.find(`[data-field="${fieldname}"]`), df: {fieldname, label: __(label), fieldtype, options, default: this.filters[fieldname], reqd: fieldname !== "warehouse", get_query: fieldname === "warehouse" ? () => ({filters: {company: this.filters.company, is_group: 0, custom_is_province: 0}}) : undefined, change: () => {this.filters[fieldname] = this[fieldname].get_value(); this.schedule_refresh();}}, render_input: true});
+	}
+
+	schedule_refresh() {
+		clearTimeout(this.filter_refresh_timer);
+		// Invalidate an earlier response as soon as a filter changes.
+		this.refresh_request_id = (this.refresh_request_id || 0) + 1;
+		this.filter_refresh_timer = setTimeout(() => this.refresh(), 300);
 	}
 
 	refresh() {
+		clearTimeout(this.filter_refresh_timer);
 		const request_id = this.refresh_request_id = (this.refresh_request_id || 0) + 1;
 		if (!this.filters.company || !this.filters.delivery_date) {
 			this.rows = [];
@@ -41,7 +49,8 @@ class DeliveryNotePrintingWorkbench {
 			this.render();
 			return;
 		}
-		frappe.call({method: "qcmc_logic.qcmc_logics.page.delivery_note_printing_workbench.delivery_note_printing_workbench.get_data", args: {filters: {...this.filters}}, freeze: true, freeze_message: __("Loading Delivery Notes..."), callback: r => {if (!r.exc && request_id === this.refresh_request_id) {this.rows = r.message.rows || []; this.$summary.text(r.message.message || ""); this.render();}}});
+		this.$summary.text(__("Loading Delivery Notes..."));
+		frappe.call({method: "qcmc_logic.qcmc_logics.page.delivery_note_printing_workbench.delivery_note_printing_workbench.get_data", args: {filters: {...this.filters}}, callback: r => {if (!r.exc && request_id === this.refresh_request_id) {this.rows = r.message.rows || []; this.$summary.text(r.message.message || ""); this.render();}}});
 	}
 
 	render() {
@@ -101,13 +110,16 @@ class DeliveryNotePrintingWorkbench {
 		const row = this.rows.find(candidate => candidate.delivery_note === delivery_note);
 		if (!row) return;
 		const esc = value => frappe.utils.escape_html(String(value ?? ""));
-		const item_rows = row.items.map(item => `<tr data-dn-detail="${esc(item.name)}">
-			<td><a href="/app/item/${encodeURIComponent(item.item_code)}">${esc(item.item_code)}</a><div>${esc(item.item_name)}</div></td>
-			<td class="text-right">${format_number(item.qty)}</td><td>${esc(item.warehouse)}</td>
-			<td><input type="date" class="form-control input-sm" data-manufacturing-field="custom_manufacture_date" value="${esc(item.custom_manufacture_date)}" aria-label="${esc(__("Manufacture Date for {0}", [item.item_code]))}"></td>
-			<td><input type="text" class="form-control input-sm" maxlength="140" data-manufacturing-field="custom_lot_number" value="${esc(item.custom_lot_number)}" aria-label="${esc(__("Lot Number for {0}", [item.item_code]))}"></td>
-			<td><input type="number" class="form-control input-sm text-right" min="0" step="any" data-manufacturing-field="custom_quantity" value="${esc(item.custom_quantity)}" aria-label="${esc(__("Manufacturing Quantity for {0}", [item.item_code]))}"></td>
-		</tr>`).join("");
+		const detail_row = (item, detail = {}) => `<tr class="manufacturing-row" data-item-name="${esc(item.name)}">
+			<td>${esc(item.item_code)}</td>
+			<td><input type="date" class="form-control input-sm" data-manufacturing-field="mfg_date" value="${esc(detail.mfg_date || "")}" aria-label="${esc(__("MFG Date for {0}", [item.item_code]))}"></td>
+			<td><input type="text" class="form-control input-sm" maxlength="140" data-manufacturing-field="lot_no" value="${esc(detail.lot_no || "")}" aria-label="${esc(__("LOT NO for {0}", [item.item_code]))}"></td>
+			<td><input type="text" class="form-control input-sm" maxlength="140" data-manufacturing-field="jo_no" value="${esc(detail.jo_no || "")}" aria-label="${esc(__("JO NO for {0}", [item.item_code]))}"></td>
+			<td><input type="number" class="form-control input-sm text-right" min="0" step="any" data-manufacturing-field="qty" value="${esc(detail.qty ?? "")}" aria-label="${esc(__("QTY for {0}", [item.item_code]))}"></td>
+			<td><button type="button" class="btn btn-default btn-xs" data-action="remove-detail">${__("Remove")}</button></td>
+		</tr>`;
+		const item_rows = row.items.map(item => `<tr class="active item-heading" data-dn-detail="${esc(item.name)}"><td colspan="6"><strong>${esc(item.item_code)} — ${esc(item.item_name)}</strong> · ${__("DN QTY")}: ${format_number(item.qty)} · ${esc(item.warehouse)} <button type="button" class="btn btn-default btn-xs pull-right" data-action="add-detail" data-item-name="${esc(item.name)}">${__("Add Detail")}</button></td></tr>${(item.manufacturing_details || []).map(detail => detail_row(item, detail)).join("")}`).join("");
+
 		const dialog = new frappe.ui.Dialog({
 			title: __("Items in {0}", [row.delivery_note]),
 			size: "extra-large",
@@ -116,18 +128,22 @@ class DeliveryNotePrintingWorkbench {
 			primary_action: async () => {
 				const details = [];
 				let invalid = false;
-				dialog.$wrapper.find("[data-dn-detail]").each((_, element) => {
-					const tr = $(element);
-					const get = field => tr.find(`[data-manufacturing-field="${field}"]`).val();
-					const quantity = get("custom_quantity");
-					if (quantity !== "" && (!Number.isFinite(Number(quantity)) || Number(quantity) < 0)) {
-						tr.find('[data-manufacturing-field="custom_quantity"]').addClass("is-invalid");
-						invalid = true;
-					}
-					details.push({name: tr.attr("data-dn-detail"), custom_manufacture_date: get("custom_manufacture_date"),
-						custom_lot_number: get("custom_lot_number"), custom_quantity: quantity});
-				});
-				if (invalid) return frappe.msgprint(__("Manufacturing quantity must be zero or greater."));
+				for (const item of row.items) {
+					const manufacturing_details = [];
+					dialog.$wrapper.find(".manufacturing-row").filter((_, element) => $(element).attr("data-item-name") === item.name).each((_, element) => {
+						const tr = $(element);
+						const get = field => tr.find(`[data-manufacturing-field="${field}"]`).val();
+						const qty = get("qty");
+						if ((!get("lot_no")?.trim() && !get("jo_no")?.trim()) || (qty !== "" && (!Number.isFinite(Number(qty)) || Number(qty) < 0))) {
+							tr.addClass("danger");
+							invalid = true;
+						}
+						manufacturing_details.push({mfg_date:get("mfg_date"), lot_no:get("lot_no"), jo_no:get("jo_no"), qty});
+					});
+					details.push({name:item.name, manufacturing_details});
+				}
+
+				if (invalid) return frappe.msgprint(__("Each row needs a LOT NO or JO NO and a non-negative QTY."));
 				dialog.disable_primary_action();
 				try {
 					const result = await frappe.call({
@@ -143,7 +159,14 @@ class DeliveryNotePrintingWorkbench {
 			},
 		});
 		dialog.$wrapper.addClass("dn-items-dialog");
-		dialog.fields_dict.items_html.$wrapper.html(`<div class="table-responsive"><table class="table table-bordered"><thead><tr><th>${__("Item")}</th><th class="text-right">${__("DN Quantity")}</th><th>${__("Warehouse")}</th><th>${__("Manufacture Date")}</th><th>${__("Lot Number")}</th><th>${__("Manufacturing Quantity")}</th></tr></thead><tbody>${item_rows}</tbody></table></div>`);
+		dialog.fields_dict.items_html.$wrapper.html(`<div class="table-responsive"><table class="table table-bordered"><thead><tr><th>${__("Item")}</th><th>${__("MFG Date")}</th><th>${__("LOT NO")}</th><th>${__("JO NO")}</th><th>${__("QTY")}</th><th></th></tr></thead><tbody>${item_rows}</tbody></table></div>`);
+		dialog.$wrapper.on("click", '[data-action="add-detail"]', event => {
+			const item = row.items.find(candidate => candidate.name === $(event.currentTarget).attr("data-item-name"));
+			if (item) $(event.currentTarget).closest("tr").nextUntil(".item-heading").last().length
+				? $(event.currentTarget).closest("tr").nextUntil(".item-heading").last().after(detail_row(item))
+				: $(event.currentTarget).closest("tr").after(detail_row(item));
+		});
+		dialog.$wrapper.on("click", '[data-action="remove-detail"]', event => $(event.currentTarget).closest("tr").remove());
 		dialog.show();
 	}
 

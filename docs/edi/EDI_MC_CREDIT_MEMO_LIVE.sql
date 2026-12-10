@@ -22,10 +22,10 @@ BEGIN
 
  DECLARE @wh char(5),@sourcewh varchar(140),@ready bit,@tracked bit,@resource nvarchar(255);
  SELECT @sourcewh=original_wh FROM #src;
- SET @wh=CASE @sourcewh WHEN 'FG - MC1' THEN 'MULTI' ELSE NULL END;
+ EXEC dbo.sp_EDI_ResolveFGWarehouse @SourceWarehouse=@sourcewh,@LegacyWarehouse=@wh OUTPUT;
  IF @wh IS NULL BEGIN RAISERROR('Original invoice warehouse requires explicit routing.',16,1); RETURN; END;
  SET @tracked=0; SET @ready=0;
- IF EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='SalesInvoice_MC_LIVE' AND DocumentNo=@source AND Status='Synced' AND LastAction='INSERT' AND LEFT(SyncedSnapshot,CHARINDEX('|',SyncedSnapshot+'|')-1)=@si)
+ IF EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='SalesInvoice_MC_LIVE' AND DocumentNo=@source AND Status='Synced' AND LastAction IN ('INSERT','UPDATE') AND LEFT(SyncedSnapshot,CHARINDEX('|',SyncedSnapshot+'|')-1)=@si)
  AND (SELECT COUNT(*) FROM dbo.tSIHed WHERE cSINo=@si AND cCustCode=@cust AND cstatus='ACTIVE' AND cSItype='CH' AND cWHCode=@wh AND ISNULL(isFOB,0)=0)=1 SET @tracked=1;
  SELECT @sm=cSMCode FROM dbo.tSIHed WHERE cSINo=@si AND cCustCode=@cust;
  IF EXISTS(SELECT 1 FROM dbo.tEDISettings s WHERE s.IntegrationName='CreditMemo_MC_LIVE' AND s.Enabled=1 AND @dt>=s.CutoverDate AND s.SourceWarehouse=@sourcewh AND s.LegacyWarehouse=@wh AND (s.PilotOrder IS NULL OR EXISTS(SELECT 1 FROM dbo.tSIHed h JOIN dbo.tDRHed d ON d.cDRNo=h.cDRNo WHERE h.cSINo=@si AND d.cSONo=s.PilotOrder))) AND LOWER(SYSTEM_USER) NOT IN ('qcedsa0'+CHAR(92)+'eryk','qcedsa0'+CHAR(92)+'kevin','qcedsa0'+CHAR(92)+'aljor','qcedsa0'+CHAR(92)+'francisd','qcedsa0'+CHAR(92)+'migs') SET @ready=1;
@@ -39,7 +39,7 @@ BEGIN
  EXEC @lock=sys.sp_getapplock @Resource=@resource,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=10000;
  IF @lock<0 RAISERROR('Invoice lock unavailable.',16,1);
  IF NOT EXISTS(SELECT 1 FROM dbo.tEDISettings s WITH(UPDLOCK,HOLDLOCK) WHERE s.IntegrationName='CreditMemo_MC_LIVE' AND s.Enabled=1 AND @dt>=s.CutoverDate AND s.SourceWarehouse=@sourcewh AND s.LegacyWarehouse=@wh AND (s.PilotOrder IS NULL OR EXISTS(SELECT 1 FROM dbo.tSIHed h JOIN dbo.tDRHed d ON d.cDRNo=h.cDRNo WHERE h.cSINo=@si AND d.cSONo=s.PilotOrder))) RAISERROR('Live credit memo posting disabled.',16,1);
- IF NOT EXISTS(SELECT 1 FROM dbo.tEDITransaction WITH(UPDLOCK,HOLDLOCK) WHERE IntegrationName='SalesInvoice_MC_LIVE' AND DocumentNo=@source AND Status='Synced' AND LastAction='INSERT' AND LEFT(SyncedSnapshot,CHARINDEX('|',SyncedSnapshot+'|')-1)=@si) OR (SELECT COUNT(*) FROM dbo.tSIHed WITH(UPDLOCK,HOLDLOCK) WHERE cSINo=@si AND cCustCode=@cust AND cstatus='ACTIVE' AND cSItype='CH' AND cWHCode=@wh AND ISNULL(isFOB,0)=0)<>1 RAISERROR('Tracked original invoice mismatch.',16,1);
+ IF NOT EXISTS(SELECT 1 FROM dbo.tEDITransaction WITH(UPDLOCK,HOLDLOCK) WHERE IntegrationName='SalesInvoice_MC_LIVE' AND DocumentNo=@source AND Status='Synced' AND LastAction IN ('INSERT','UPDATE') AND LEFT(SyncedSnapshot,CHARINDEX('|',SyncedSnapshot+'|')-1)=@si) OR (SELECT COUNT(*) FROM dbo.tSIHed WITH(UPDLOCK,HOLDLOCK) WHERE cSINo=@si AND cCustCode=@cust AND cstatus='ACTIVE' AND cSItype='CH' AND cWHCode=@wh AND ISNULL(isFOB,0)=0)<>1 RAISERROR('Tracked original invoice mismatch.',16,1);
  DECLARE @beforePaid decimal(22,2),@beforePDC decimal(22,2),@beforeCWT decimal(22,2);
  SELECT @sm=cSMCode,@beforePaid=nPaidAmt,@beforePDC=nPDCamt,@beforeCWT=nEVAT FROM dbo.tSIHed WHERE cSINo=@si;
  IF EXISTS(SELECT 1 FROM dbo.tEDIReceivableDocumentMap WHERE SourceCompany=N'Multiplast Corporation' AND SourceDocType='LIVE:Sales Invoice' AND SourceDocumentNo=@CreditNote AND (LegacyDocType<>'CM' OR SourceDetailKey<>'')) RAISERROR('Credit already mapped differently.',16,1);
@@ -48,10 +48,31 @@ BEGIN
  SELECT @cm=LegacyDocumentNo FROM #num;
  IF @cm IS NULL OR EXISTS(SELECT 1 FROM dbo.tEDIReceivableDocumentMap WHERE LegacyDocumentNo=@cm AND (SourceCompany<>N'Multiplast Corporation' OR SourceDocType<>'LIVE:Sales Invoice' OR SourceDocumentNo<>@CreditNote OR SourceDetailKey<>'' OR LegacyDocType<>'CM')) RAISERROR('Credit memo ownership mismatch.',16,1);
  IF EXISTS(SELECT 1 FROM dbo.tDMCMHed WHERE cMemoNo=@cm)
- BEGIN
- IF NOT EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='CreditMemo_MC_LIVE' AND DocumentNo=@CreditNote AND Status='Synced' AND LastAction='INSERT' AND SyncedSnapshot=@cm+'|'+@si) OR (SELECT COUNT(*) FROM dbo.tDMCMHed WHERE cMemoNo=@cm AND cMemoType='CM' AND cCustCode=@cust AND cSMCode=@sm AND nTotalAmt=@amt AND nAmtPaid=0 AND ISNULL(nPDCamt,0)=0 AND cstatus='ACTIVE' AND dMemoDate=@dt)<>1 OR (SELECT COUNT(*) FROM dbo.tDMCMDet WHERE cMemoNo=@cm)<>(SELECT COUNT(*) FROM #detail) OR EXISTS(SELECT 1 FROM #detail x WHERE NOT EXISTS(SELECT 1 FROM dbo.tDMCMDet d WHERE d.cMemoNo=@cm AND d.cAcctCode=x.acct AND d.cAcctName=x.descr AND d.nAmt=x.amt)) OR EXISTS(SELECT 1 FROM dbo.tDMCMDet2 WHERE cMemoNo=@cm) OR EXISTS(SELECT 1 FROM dbo.tORDet2 a JOIN dbo.tORHed h ON h.cORNo=a.cORNo AND h.cstatus='ACTIVE' WHERE a.cDocType='CM' AND a.cDocNo=@cm) RAISERROR('Tracked live credit differs or is applied.',16,1);
- COMMIT; SELECT 'SKIP' EDIAction,@cm LegacyCM; RETURN;
- END;
+BEGIN
+IF NOT EXISTS(SELECT 1 FROM dbo.tEDITransaction WITH(UPDLOCK,HOLDLOCK) WHERE IntegrationName='CreditMemo_MC_LIVE' AND DocumentNo=@CreditNote AND Status='Synced' AND LastAction IN ('INSERT','UPDATE') AND SyncedSnapshot=@cm+'|'+@si) OR (SELECT COUNT(*) FROM dbo.tDMCMHed WITH(UPDLOCK,HOLDLOCK) WHERE cMemoNo=@cm AND cMemoType='CM' AND cCustCode=@cust AND cSMCode=@sm AND nAmtPaid=0 AND ISNULL(nPDCamt,0)=0 AND cstatus='ACTIVE' AND dMemoDate=@dt AND cuserid='EDI')<>1 OR EXISTS(SELECT 1 FROM dbo.tDMCMDet2 WHERE cMemoNo=@cm) OR EXISTS(SELECT 1 FROM dbo.tORDet2 WHERE cDocType='CM' AND cDocNo=@cm) RAISERROR('Memo identity or applications require review.',16,1);
+DECLARE @oldDetail nvarchar(max),@newDetail nvarchar(max),@priorDetail nvarchar(max),@dAcct char(10),@dDesc char(50),@dAmt decimal(22,2),@dAction varchar(10);
+SELECT @oldDetail=CONVERT(nvarchar(max),(SELECT RTRIM(cAcctCode) acct,RTRIM(cAcctName) descr,nAmt amt FROM dbo.tDMCMDet WHERE cMemoNo=@cm ORDER BY cAcctCode FOR XML RAW('line'),ROOT('details'),TYPE));
+SELECT @priorDetail=SyncedSnapshot FROM dbo.tEDITransaction WITH(UPDLOCK,HOLDLOCK) WHERE IntegrationName='MemoDetails_MC_LIVE' AND DocumentNo=@CreditNote AND Status='Synced';
+IF @priorDetail IS NULL OR @priorDetail<>@oldDetail RAISERROR('Prior memo detail snapshot missing or legacy drift.',16,1);
+DECLARE delta CURSOR LOCAL FAST_FORWARD FOR SELECT COALESCE(x.acct,d.cAcctCode),x.descr,x.amt,CASE WHEN x.acct IS NULL THEN 'DELETE' WHEN d.cAcctCode IS NULL THEN 'INSERT' ELSE 'UPDATE' END FROM #detail x FULL OUTER JOIN (SELECT cAcctCode,cAcctName,nAmt FROM dbo.tDMCMDet WITH(UPDLOCK,HOLDLOCK) WHERE cMemoNo=@cm) d ON d.cAcctCode=x.acct WHERE x.acct IS NULL OR d.cAcctCode IS NULL OR d.nAmt<>x.amt OR RTRIM(d.cAcctName)<>RTRIM(x.descr) ORDER BY CASE WHEN x.acct IS NULL THEN 0 ELSE 1 END,COALESCE(x.acct,d.cAcctCode);
+OPEN delta; FETCH NEXT FROM delta INTO @dAcct,@dDesc,@dAmt,@dAction;
+WHILE @@FETCH_STATUS=0 BEGIN
+IF @dAction='DELETE' DELETE dbo.tDMCMDet WHERE cMemoNo=@cm AND cAcctCode=@dAcct;
+ELSE IF @dAction='UPDATE' UPDATE dbo.tDMCMDet SET cAcctName=@dDesc,nAmt=@dAmt WHERE cMemoNo=@cm AND cAcctCode=@dAcct;
+ELSE INSERT dbo.tDMCMDet(cMemoNo,cAcctCode,cAcctName,nAmt) VALUES(@cm,@dAcct,@dDesc,@dAmt);
+IF @@ROWCOUNT<>1 RAISERROR('Memo detail delta row mismatch.',16,1);
+FETCH NEXT FROM delta INTO @dAcct,@dDesc,@dAmt,@dAction;
+END;
+CLOSE delta; DEALLOCATE delta;
+IF NOT EXISTS(SELECT 1 FROM dbo.tDMCMHed WHERE cMemoNo=@cm AND nTotalAmt=@amt) OR (SELECT COUNT(*) FROM dbo.tDMCMDet WHERE cMemoNo=@cm)<>(SELECT COUNT(*) FROM #detail) OR EXISTS(SELECT 1 FROM #detail x WHERE NOT EXISTS(SELECT 1 FROM dbo.tDMCMDet d WHERE d.cMemoNo=@cm AND d.cAcctCode=x.acct AND d.nAmt=x.amt AND RTRIM(d.cAcctName)=RTRIM(x.descr))) RAISERROR('Native memo result mismatch.',16,1);
+SELECT @newDetail=CONVERT(nvarchar(max),(SELECT RTRIM(cAcctCode) acct,RTRIM(cAcctName) descr,nAmt amt FROM dbo.tDMCMDet WHERE cMemoNo=@cm ORDER BY cAcctCode FOR XML RAW('line'),ROOT('details'),TYPE));
+IF @newDetail<>@oldDetail BEGIN
+UPDATE dbo.tEDITransaction SET SyncedSnapshot=@newDetail,LastAction='UPDATE',LastSyncDate=GETDATE(),LastAttemptDate=GETDATE() WHERE IntegrationName='MemoDetails_MC_LIVE' AND DocumentNo=@CreditNote;
+UPDATE dbo.tEDITransaction SET LastAction='UPDATE',LastSyncDate=GETDATE(),LastAttemptDate=GETDATE() WHERE IntegrationName='CreditMemo_MC_LIVE' AND DocumentNo=@CreditNote;
+INSERT dbo.tEDITransactionLog(IntegrationName,DocumentNo,Action,Status,LogDate,Message) VALUES('CreditMemo_MC_LIVE',@CreditNote,'UPDATE','Synced',GETDATE(),'Native memo detail delta');
+END;
+COMMIT; SELECT CASE WHEN @newDetail=@oldDetail THEN 'SKIP' ELSE 'UPDATE' END EDIAction,@cm LegacyMemo; RETURN 10;
+END;
  IF EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='CreditMemo_MC_LIVE' AND DocumentNo=@CreditNote AND Status='Synced') OR EXISTS(SELECT 1 FROM dbo.tDMCMHed_EDI WHERE cMemoNo=@cm) OR EXISTS(SELECT 1 FROM dbo.tDMCMDet WHERE cMemoNo=@cm) OR EXISTS(SELECT 1 FROM dbo.tDMCMDet2 WHERE cMemoNo=@cm) OR EXISTS(SELECT 1 FROM dbo.tORDet2 WHERE cDocType='CM' AND cDocNo=@cm) RAISERROR('Missing tracked memo or orphan details.',16,1);
  INSERT dbo.tDMCMHed(cMemoNo,dMemoDate,cMemoType,cCustCode,cSMCode,cRemarks,cAcctCode,nTotalAmt,nAmtPaid,nPDCamt,cUserid,dentry,cstatus,isFOB) VALUES(@cm,@dt,'CM',@cust,@sm,'ERP credit '+@CreditNote+' against '+@si,NULL,0,0,0,'EDI',@created,'ACTIVE',0);
  DECLARE @acct char(10),@desc char(50),@lineamt decimal(22,2);
@@ -66,6 +87,12 @@ BEGIN
  IF EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='CreditMemo_MC_LIVE' AND DocumentNo=@CreditNote) UPDATE dbo.tEDITransaction SET SyncedSnapshot=@cm+'|'+@si,LastAction='INSERT',Status='Synced',LastSyncDate=GETDATE(),LastAttemptDate=GETDATE(),RetryCount=0,ErrorMessage=NULL WHERE IntegrationName='CreditMemo_MC_LIVE' AND DocumentNo=@CreditNote;
  ELSE INSERT dbo.tEDITransaction(IntegrationName,DocumentNo,SyncedSnapshot,LastAction,Status,LastSyncDate,LastAttemptDate,RetryCount) VALUES('CreditMemo_MC_LIVE',@CreditNote,@cm+'|'+@si,'INSERT','Synced',GETDATE(),GETDATE(),0);
  INSERT dbo.tEDITransactionLog(IntegrationName,DocumentNo,Action,Status,LogDate,Message) VALUES('CreditMemo_MC_LIVE',@CreditNote,'INSERT','Synced',GETDATE(),'Native trigger-backed unapplied credit memo');
- COMMIT; SELECT 'INSERT' EDIAction,@cm LegacyCM;
+ DECLARE @initialDetail nvarchar(max);
+SELECT @initialDetail=CONVERT(nvarchar(max),(SELECT RTRIM(cAcctCode) acct,RTRIM(cAcctName) descr,nAmt amt FROM dbo.tDMCMDet WHERE cMemoNo=@cm ORDER BY cAcctCode FOR XML RAW('line'),ROOT('details'),TYPE));
+IF EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='MemoDetails_MC_LIVE' AND DocumentNo=@CreditNote) RAISERROR('Unexpected memo detail snapshot.',16,1);
+INSERT dbo.tEDITransaction(IntegrationName,DocumentNo,SyncedSnapshot,LastAction,Status,LastSyncDate,LastAttemptDate,RetryCount) VALUES('MemoDetails_MC_LIVE',@CreditNote,@initialDetail,'INSERT','Synced',GETDATE(),GETDATE(),0);
+IF EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='CreditApplications_MC_LIVE' AND DocumentNo=@CreditNote) RAISERROR('Unexpected credit application snapshot.',16,1);
+INSERT dbo.tEDITransaction(IntegrationName,DocumentNo,SyncedSnapshot,LastAction,Status,LastSyncDate,LastAttemptDate,RetryCount) VALUES('CreditApplications_MC_LIVE',@CreditNote,N'<applications/>','INSERT','Synced',GETDATE(),GETDATE(),0);
+COMMIT; SELECT 'INSERT' EDIAction,@cm LegacyCM; RETURN 10;
  END TRY BEGIN CATCH IF XACT_STATE()<>0 ROLLBACK; SET @err=ERROR_MESSAGE(); RAISERROR('%s',16,1,@err); END CATCH;
 END

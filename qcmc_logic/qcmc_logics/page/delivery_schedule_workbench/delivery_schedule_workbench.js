@@ -270,7 +270,7 @@ class DeliveryScheduleWorkbench {
 		this.page.set_primary_action(__("Refresh"), () => this.refresh(), "refresh");
 		if (this.can_sales_approve()) {
 			for (const [layout, label] of [["form_view", "Form View"], ["grouped_view", "Grouped View"]]) {
-				this.page.add_inner_button(__("Print Delivery Schedule - {0}", [label]), () => this.print_delivery_schedule(layout));
+				this.page.add_inner_button(__(label), () => this.print_delivery_schedule(layout), __("Print Delivery Schedule"));
 			}
 			this.page.add_inner_button(__("Sales Order Delivery Scheduling"), () => {
 				if (this.has_local_work()) return frappe.msgprint(__("Finish saving current edits first."));
@@ -430,7 +430,7 @@ class DeliveryScheduleWorkbench {
 			}
 			.delivery-workbench-filters {
 				position: relative;
-				z-index: 20;
+				z-index: 5;
 				margin-bottom: 10px;
 				padding: 10px 12px 2px;
 				border: 1px solid var(--border-color);
