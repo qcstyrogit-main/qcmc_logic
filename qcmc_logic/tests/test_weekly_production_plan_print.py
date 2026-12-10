@@ -1,4 +1,5 @@
 from unittest import TestCase
+from unittest.mock import patch
 
 import frappe
 
@@ -10,6 +11,14 @@ class PrintableRow(frappe._dict):
 
 
 class TestWeeklyProductionPlanPrint(TestCase):
+	def setUp(self):
+		self.item_query = patch(
+			"qcmc_logic.customs.weekly_production_plan_print.frappe.get_all",
+			return_value=[],
+		)
+		self.get_items = self.item_query.start()
+		self.addCleanup(self.item_query.stop)
+
 	def test_every_machine_date_slot_is_printed(self):
 		doc = frappe._dict(
 			machine_schedule=[
@@ -46,3 +55,23 @@ class TestWeeklyProductionPlanPrint(TestCase):
 
 		self.assertEqual([row.product_code for row in rows], ["FG1-A", "FG1-B", "FG2-A"])
 		self.assertTrue(rows[-1].is_secondary)
+
+	def test_material_types_come_from_items_for_fg1_and_fg2(self):
+		doc = frappe._dict(
+			machine_schedule=[PrintableRow(machine="AVM1", plan_date="2026-10-05")],
+			item_1_schedule=[
+				PrintableRow(
+					machine="AVM1", plan_date="2026-10-05", product_code="FG1-A", mat_type="OLD"
+				),
+			],
+			item_2_schedule=[
+				PrintableRow(machine="AVM1", plan_date="2026-10-05", product_code="FG2-A"),
+			],
+		)
+		self.get_items.return_value = [
+			frappe._dict(name="FG1-A", custom_inventory_type_=" petpt45 "),
+			frappe._dict(name="FG2-A", custom_inventory_type_="psp-box"),
+		]
+		rows = get_weekly_production_plan_print_rows(doc)
+
+		self.assertEqual([row.mat_type for row in rows], ["PET", "PSP"])
