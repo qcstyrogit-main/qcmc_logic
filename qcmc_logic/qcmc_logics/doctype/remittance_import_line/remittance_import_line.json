@@ -1,0 +1,28 @@
+{
+ "doctype": "DocType",
+ "name": "Remittance Import Line",
+ "module": "QCMC Logics",
+ "istable": 1,
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "line_number", "source_document_type", "source_document_number",
+  "source_customer_code", "customer", "matched_sales_invoice",
+  "source_amount", "withholding_tax_amount", "allocated_amount",
+  "match_status", "review_note"
+ ],
+ "fields": [
+  {"fieldname":"line_number","fieldtype":"Int","label":"Line #","reqd":1,"in_list_view":1},
+  {"fieldname":"source_document_type","fieldtype":"Select","label":"Source Line Type","options":"Invoice\nCredit Note\nAdjustment","reqd":1,"in_list_view":1},
+  {"fieldname":"source_document_number","fieldtype":"Data","label":"Source Document Number","reqd":1,"in_list_view":1,"search_index":1},
+  {"fieldname":"source_customer_code","fieldtype":"Data","label":"Source Customer / Location Code","in_list_view":1},
+  {"fieldname":"customer","fieldtype":"Link","label":"ERPNext Customer","options":"Customer","in_list_view":1},
+  {"fieldname":"matched_sales_invoice","fieldtype":"Link","label":"Matched Sales Invoice / Credit Note","options":"Sales Invoice","in_list_view":1},
+  {"fieldname":"source_amount","fieldtype":"Currency","label":"Source Amount","options":"parent.currency","reqd":1,"in_list_view":1},
+  {"fieldname":"withholding_tax_amount","fieldtype":"Currency","label":"Withholding Tax Amount","options":"parent.currency"},
+  {"fieldname":"allocated_amount","fieldtype":"Currency","label":"Amount to Allocate","options":"parent.currency","in_list_view":1},
+  {"fieldname":"match_status","fieldtype":"Select","label":"Match Status","options":"Unmatched\nMatched\nAmbiguous\nNot Applicable","default":"Unmatched","reqd":1,"in_list_view":1},
+  {"fieldname":"review_note","fieldtype":"Small Text","label":"Review Note"}
+ ],
+ "permissions": []
+}

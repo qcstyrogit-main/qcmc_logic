@@ -1,0 +1,20 @@
+{
+  "doctype": "Page",
+  "module": "QCMC Logics",
+  "name": "puregold-remittance",
+  "page_name": "puregold-remittance",
+  "roles": [
+    {
+      "role": "Accounts User"
+    },
+    {
+      "role": "Accounts Manager"
+    },
+    {
+      "role": "System Manager"
+    }
+  ],
+  "standard": "Yes",
+  "system_page": 0,
+  "title": "Puregold Remittance"
+}

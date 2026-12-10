@@ -1,0 +1,44 @@
+{
+ "doctype": "DocType",
+ "name": "Remittance Import",
+ "module": "QCMC Logics",
+ "autoname": "naming_series:",
+ "title_field": "remittance_reference",
+ "search_fields": "remittance_reference,payer_name,source_file_name",
+ "track_changes": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "naming_series", "company", "remittance_reference", "payer_name",
+  "posting_date", "check_date", "remittance_date", "currency",
+  "gross_amount", "withholding_tax_amount", "net_amount",
+  "source_file", "source_file_name", "source_hash", "status",
+  "parse_message", "lines", "payment_entries"
+ ],
+ "fields": [
+  {"fieldname":"naming_series","fieldtype":"Select","label":"Series","options":"RMI-.YYYY.-.#####","reqd":1,"hidden":1},
+  {"fieldname":"company","fieldtype":"Link","label":"Company","options":"Company","reqd":1,"in_list_view":1,"search_index":1},
+  {"fieldname":"remittance_reference","fieldtype":"Data","label":"Remittance / Check Reference","reqd":1,"in_list_view":1,"search_index":1},
+  {"fieldname":"payer_name","fieldtype":"Data","label":"Payer Name","in_list_view":1},
+  {"fieldname":"posting_date","fieldtype":"Date","label":"Posting Date","reqd":1},
+  {"fieldname":"check_date","fieldtype":"Date","label":"Check Date"},
+  {"fieldname":"remittance_date","fieldtype":"Date","label":"Remittance Date"},
+  {"fieldname":"currency","fieldtype":"Link","label":"Currency","options":"Currency","reqd":1},
+  {"fieldname":"gross_amount","fieldtype":"Currency","label":"Gross Amount","options":"currency","read_only":1},
+  {"fieldname":"withholding_tax_amount","fieldtype":"Currency","label":"Withholding Tax Amount","options":"currency","read_only":1},
+  {"fieldname":"net_amount","fieldtype":"Currency","label":"Net Amount","options":"currency","read_only":1},
+  {"fieldname":"source_file","fieldtype":"Attach","label":"Source HTML","reqd":1},
+  {"fieldname":"source_file_name","fieldtype":"Data","label":"Source File Name","read_only":1},
+  {"fieldname":"source_hash","fieldtype":"Data","label":"Source Content Hash","unique":1,"read_only":1,"hidden":1},
+  {"fieldname":"status","fieldtype":"Select","label":"Status","options":"Uploaded\nParsed\nNeeds Review\nReady\nPayment Entries Created\nPartially Created\nFailed","default":"Uploaded","reqd":1,"in_list_view":1},
+  {"fieldname":"parse_message","fieldtype":"Small Text","label":"Parse / Review Notes","read_only":1},
+  {"fieldname":"lines","fieldtype":"Table","label":"Remittance Lines","options":"Remittance Import Line"},
+  {"fieldname":"payment_entries","fieldtype":"Table","label":"Created Payment Entries","options":"Remittance Import Payment Entry","read_only":1}
+ ],
+ "permissions": [
+  {"role":"Accounts User","read":1,"create":1,"write":1},
+  {"role":"Accounts Manager","read":1,"create":1,"write":1,"delete":1,"report":1,"export":1},
+  {"role":"System Manager","read":1,"create":1,"write":1,"delete":1,"report":1,"export":1}
+ ],
+ "sort_field":"modified",
+ "sort_order":"DESC"
+}

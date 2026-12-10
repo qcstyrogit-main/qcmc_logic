@@ -1,0 +1,21 @@
+{
+ "doctype": "DocType",
+ "name": "Delivery Note Manufacturing Detail",
+ "module": "QCMC Logics",
+ "istable": 1,
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": ["item", "mfg_date", "lot_no", "jo_no", "qty", "delivery_note_item"],
+ "fields": [
+  {"fieldname": "item", "fieldtype": "Link", "label": "Item", "options": "Item", "reqd": 1, "in_list_view": 1},
+  {"fieldname": "mfg_date", "fieldtype": "Date", "label": "MFG Date", "in_list_view": 1},
+  {"fieldname": "lot_no", "fieldtype": "Data", "label": "LOT NO", "in_list_view": 1},
+  {"fieldname": "jo_no", "fieldtype": "Data", "label": "JO NO", "in_list_view": 1},
+  {"fieldname": "qty", "fieldtype": "Float", "label": "QTY", "non_negative": 1, "in_list_view": 1},
+  {"fieldname": "delivery_note_item", "fieldtype": "Data", "label": "Delivery Note Item", "hidden": 1, "read_only": 1}
+ ],
+ "permissions": [],
+ "sort_field": "idx",
+ "sort_order": "ASC",
+ "states": []
+}
