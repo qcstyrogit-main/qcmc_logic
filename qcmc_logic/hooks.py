@@ -136,8 +136,10 @@ doc_events = {
         "on_trash": "qcmc_logic.customs.issue_kanban.replace_deleted_issue_kanban_image",
     },
     "Pick List": {
+        "before_submit": "qcmc_logic.physical_count_serial_pick_v2.lock_pick",
+        "before_cancel": "qcmc_logic.physical_count_tracked_publication_v2.guard_native_cancel",
         "on_update": "qcmc_logic.picking_status.sync_pick_list",
-        "on_submit": "qcmc_logic.picking_status.sync_pick_list",
+        "on_submit": ["qcmc_logic.physical_count_serial_pick_v2.guard_pick","qcmc_logic.picking_status.sync_pick_list"],
         "on_cancel": "qcmc_logic.picking_status.sync_pick_list",
     },
     "Stock Entry": {
@@ -285,6 +287,19 @@ for _collaboration_event in ("before_validate", "before_update_after_submit", "b
         "qcmc_logic.api.delivery_workbench_collaboration.guard_edit",
     ]
 
+from qcmc_logic.physical_count_movement_guard_v2 import register_hooks as _register_pcount_v2_hooks
+_register_pcount_v2_hooks(doc_events)
+doc_events.setdefault("Repost Item Valuation", {}).setdefault("before_submit", []).append(
+    "qcmc_logic.physical_count_repost_guard_v2.guard_repost"
+)
+for _pcv2_event in ("before_validate", "before_submit"):
+    _pcv2_handlers = doc_events.setdefault("Stock Reconciliation", {}).get(_pcv2_event, [])
+    if isinstance(_pcv2_handlers, str):
+        _pcv2_handlers = [_pcv2_handlers]
+    doc_events["Stock Reconciliation"][_pcv2_event] = [
+        "qcmc_logic.physical_count_session_v2.guard_workflow", *_pcv2_handlers,
+    ]
+
 before_request = [
     "qcmc_logic.patches.oauth_patch.ensure_fac_oauth_alias",
     "qcmc_logic.overrides.lms_inject.redirect_login_to_lms_login",
@@ -405,6 +420,8 @@ override_doctype_class = {
     "Delivery Note": "qcmc_logic.overrides.delivery_note_override.CustomDeliveryNote",
     "Purchase Receipt": "qcmc_logic.overrides.purchase_receipt.CustomPurchaseReceipt",
     "Stock Entry": "qcmc_logic.overrides.stock_entry.CustomStockEntry",
+    "Serial and Batch Bundle": "qcmc_logic.overrides.pcv2_serial_batch_bundle.PCV2SerialandBatchBundle",
+    "Repost Item Valuation": "qcmc_logic.overrides.pcv2_repost_item_valuation.PCV2RepostItemValuation",
     "Job Card": "qcmc_logic.overrides.job_card.CustomJobCard",
     "Inventory Dimension": "qcmc_logic.overrides.inventory_dimension.CustomInventoryDimension",
     "Pick List": "qcmc_logic.overrides.pick_list.CustomPickList",

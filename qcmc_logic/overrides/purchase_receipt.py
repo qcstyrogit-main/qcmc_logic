@@ -51,23 +51,31 @@ class CustomPurchaseReceipt(PurchaseReceipt):
 			sync_allocations(self)
 
 	def before_submit(self):
-		from qcmc_logic.wrr_allocation import sync_allocations
+		from qcmc_logic.wrr_allocation import sync_allocations, validate_tracked_receipt_plan
 		sync_allocations(self, require_complete=True)
+		validate_tracked_receipt_plan(self)
 
 	def on_submit(self):
 		super().on_submit()
-		from qcmc_logic.wrr_allocation import submit_allocations
+		from qcmc_logic.wrr_allocation import submit_allocations, verify_tracked_receipt
 		submit_allocations(self)
+		verify_tracked_receipt(self)
+		from qcmc_logic.physical_count_commercial_return_v2 import finish
+		finish(self,self.flags.get("pcv2_commercial_return"))
 
 	def before_cancel(self):
 		from qcmc_logic.warehouse_capacity import lock_warehouses
 		lock_warehouses(item.warehouse for item in self.items)
+		from qcmc_logic.wrr_allocation import validate_tracked_receipt_cancellation
+		validate_tracked_receipt_cancellation(self)
 		super().before_cancel()
 
 	def on_cancel(self):
 		from qcmc_logic.wrr_allocation import cancel_allocations
 		cancel_allocations(self)
 		super().on_cancel()
+		from qcmc_logic.physical_count_commercial_reversal_v2 import finish
+		finish(self,self.flags.get("pcv2_commercial_reversal"))
 
 	def on_trash(self):
 		from qcmc_logic.wrr_allocation import delete_draft_allocations
