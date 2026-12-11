@@ -493,6 +493,7 @@ fixtures = [
                 "name",
                 "not in",
                 [
+                    "Stock Entry-custom_inventory_dimension",
                     "User-hide_private",
                     "Contact-social_contact",
                     "User-hide_my_private_information_from_others",
@@ -571,6 +572,7 @@ before_migrate = [
 ]
 
 after_migrate = [
+    "qcmc_logic.patches.reorder_stock_entry_legacy_references.execute",
     "qcmc_logic.patches.retire_delivery_note_scheduling_fields.execute",
     "qcmc_logic.dynamic_reorder_setup.install",
     "qcmc_logic.dynamic_reorder_srf_setup.install",

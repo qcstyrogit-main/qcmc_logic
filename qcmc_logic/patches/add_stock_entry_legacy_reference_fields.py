@@ -14,26 +14,26 @@ def execute():
         {
             DOCTYPE: [
                 {
-                    "fieldname": LEGACY_JO,
-                    "label": "Legacy JO",
+                    "fieldname": LEGACY_PC_FORM,
+                    "label": "Legacy PC Form",
                     "fieldtype": "Data",
                     "insert_after": "stock_entry_type",
-                    "depends_on": (
-                        "eval:doc.stock_entry_type == 'Material Transfer for Manufacture'"
-                        " || doc.stock_entry_type == 'Material Receipt'"
-                        " || doc.stock_entry_type == 'Manufacture'"
-                    ),
+                    "depends_on": "eval:doc.stock_entry_type == 'Manufacture'",
                     "reqd": 0,
                     "hidden": 0,
                     "read_only": 0,
                     "allow_on_submit": 0,
                 },
                 {
-                    "fieldname": LEGACY_PC_FORM,
-                    "label": "Legacy PC Form",
+                    "fieldname": LEGACY_JO,
+                    "label": "Legacy JO",
                     "fieldtype": "Data",
-                    "insert_after": LEGACY_JO,
-                    "depends_on": "eval:doc.stock_entry_type == 'Manufacture'",
+                    "insert_after": LEGACY_PC_FORM,
+                    "depends_on": (
+                        "eval:doc.stock_entry_type == 'Material Transfer for Manufacture'"
+                        " || doc.stock_entry_type == 'Material Receipt'"
+                        " || doc.stock_entry_type == 'Manufacture'"
+                    ),
                     "reqd": 0,
                     "hidden": 0,
                     "read_only": 0,
