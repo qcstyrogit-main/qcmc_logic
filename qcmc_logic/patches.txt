@@ -215,4 +215,6 @@ qcmc_logic.patches.unify_delivery_note_workflow
 qcmc_logic.patches.add_pre_submission_cancellation_setting
 qcmc_logic.patches.describe_automatic_draft_cancellation
 qcmc_logic.patches.create_weekly_production_plan_print_format
+qcmc_logic.patches.add_stock_entry_legacy_reference_fields
+
 
