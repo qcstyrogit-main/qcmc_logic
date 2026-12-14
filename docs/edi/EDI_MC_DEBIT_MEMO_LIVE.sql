@@ -1,4 +1,4 @@
-CREATE PROCEDURE dbo.sp_EDI_DebitMemo_Live @JournalEntry varchar(140), @Post bit=0 AS
+ALTER PROCEDURE dbo.sp_EDI_DebitMemo_Live @JournalEntry varchar(140), @Post bit=0 AS
 BEGIN
 SET NOCOUNT ON; SET XACT_ABORT ON;
 IF DB_NAME()<>'ARISMC' OR @JournalEntry IS NULL OR @JournalEntry NOT LIKE 'ACC-JV-%' OR @JournalEntry LIKE '%[^A-Za-z0-9-]%' OR @Post IS NULL OR @@TRANCOUNT<>0 BEGIN RAISERROR('Invalid debit memo pilot identity.',16,1); RETURN; END;
@@ -60,7 +60,7 @@ UPDATE dbo.tEDITransaction SET SyncedSnapshot=@newDetail,LastAction='UPDATE',Las
 UPDATE dbo.tEDITransaction SET LastAction='UPDATE',LastSyncDate=GETDATE(),LastAttemptDate=GETDATE() WHERE IntegrationName='DebitMemo_MC_LIVE' AND DocumentNo=@JournalEntry;
 INSERT dbo.tEDITransactionLog(IntegrationName,DocumentNo,Action,Status,LogDate,Message) VALUES('DebitMemo_MC_LIVE',@JournalEntry,'UPDATE','Synced',GETDATE(),'Native memo detail delta');
 END;
-COMMIT; SELECT CASE WHEN @newDetail=@oldDetail THEN 'SKIP' ELSE 'UPDATE' END EDIAction,@dm LegacyMemo; RETURN;
+COMMIT; SELECT CASE WHEN @newDetail=@oldDetail THEN 'SKIP' ELSE 'UPDATE' END EDIAction,@dm LegacyMemo; RETURN 10;
 END;
 IF EXISTS(SELECT 1 FROM dbo.tDMCMDet WHERE cMemoNo=@dm) OR EXISTS(SELECT 1 FROM dbo.tDMCMDet2 WHERE cMemoNo=@dm) RAISERROR('Orphan memo details.',16,1);
 INSERT dbo.tDMCMHed(cMemoNo,dMemoDate,cMemoType,cCustCode,cSMCode,cRemarks,cAcctCode,nTotalAmt,nAmtPaid,nPDCamt,cUserid,dentry,cstatus,isFOB) VALUES(@dm,@dt,'DM',@cust,@sm,'ERP debit '+@JournalEntry,NULL,0,0,0,'EDI',@created,'ACTIVE',0);
@@ -80,6 +80,6 @@ DECLARE @initialDetail nvarchar(max);
 SELECT @initialDetail=CONVERT(nvarchar(max),(SELECT RTRIM(cAcctCode) acct,RTRIM(cAcctName) descr,nAmt amt FROM dbo.tDMCMDet WHERE cMemoNo=@dm ORDER BY cAcctCode FOR XML RAW('line'),ROOT('details'),TYPE));
 IF EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='MemoDetails_MC_LIVE' AND DocumentNo=@JournalEntry) RAISERROR('Unexpected memo detail snapshot.',16,1);
 INSERT dbo.tEDITransaction(IntegrationName,DocumentNo,SyncedSnapshot,LastAction,Status,LastSyncDate,LastAttemptDate,RetryCount) VALUES('MemoDetails_MC_LIVE',@JournalEntry,@initialDetail,'INSERT','Synced',GETDATE(),GETDATE(),0);
-COMMIT; SELECT @dm LegacyDM,'INSERT' EDIAction;
+COMMIT; SELECT @dm LegacyDM,'INSERT' EDIAction; RETURN 10;
 END TRY BEGIN CATCH IF XACT_STATE()<>0 ROLLBACK; SET @err=ERROR_MESSAGE(); RAISERROR('%s',16,1,@err); END CATCH;
 END

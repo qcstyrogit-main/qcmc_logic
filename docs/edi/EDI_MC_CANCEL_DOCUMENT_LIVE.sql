@@ -1,4 +1,4 @@
-CREATE PROCEDURE dbo.sp_EDI_UpdateCancelledDocument_Live @DocumentType varchar(2),@SourceDocument varchar(140),@Post bit=0 AS
+ALTER PROCEDURE dbo.sp_EDI_UpdateCancelledDocument_Live @DocumentType varchar(2),@SourceDocument varchar(140),@Post bit=0 AS
 BEGIN
  SET NOCOUNT ON; SET XACT_ABORT ON;
  IF DB_NAME()<>'ARISMC' OR @DocumentType NOT IN ('SO','DR','SI','OR','CM','SR','DM') OR @SourceDocument IS NULL OR @SourceDocument LIKE '%[^A-Za-z0-9-]%' OR @Post IS NULL OR @@TRANCOUNT<>0 BEGIN RAISERROR('Invalid cancellation request.',16,1); RETURN; END;
@@ -57,7 +57,16 @@ BEGIN
  IF @DocumentType='DR' AND (@status NOT IN ('ACTIVE','SUBMITTED','W/SI') OR EXISTS(SELECT 1 FROM dbo.tSIHed WHERE cDRNO=@legacy AND cstatus<>'CANCELLED') OR EXISTS(SELECT 1 FROM dbo.tSaleRetHed WHERE DRNo=@legacy AND cstatus<>'CANCELLED')) RAISERROR('Cancel dependent invoice/returns before DR.',16,1);
  IF @DocumentType='SI' AND (@status<>'ACTIVE' OR EXISTS(SELECT 1 FROM dbo.tORDet2 d JOIN dbo.tORHed h ON h.cORNo=d.cORNo AND h.cstatus<>'CANCELLED' WHERE d.cDocType='SI' AND d.cDocNo=@legacy) OR EXISTS(SELECT 1 FROM dbo.tDMCMDet2 WHERE cDocType='SI' AND cDocNo=@legacy) OR EXISTS(SELECT 1 FROM dbo.tSaleRetDet2 WHERE cSINo=@legacy) OR EXISTS(SELECT 1 FROM dbo.tSIHed WHERE cSINo=@legacy AND (nPaidAmt<>0 OR nPDCamt<>0 OR nEVAT<>0))) RAISERROR('Cancel or resolve active invoice applications first.',16,1);
  IF @DocumentType='DM' AND (@status<>'ACTIVE' OR EXISTS(SELECT 1 FROM dbo.tDMCMHed WHERE cMemoNo=@legacy AND (nAmtPaid<>0 OR nPDCamt<>0)) OR EXISTS(SELECT 1 FROM dbo.tDMCMDet2 WHERE cMemoNo=@legacy) OR EXISTS(SELECT 1 FROM dbo.tORDet2 d JOIN dbo.tORHed h ON h.cORNo=d.cORNo AND h.cstatus<>'CANCELLED' WHERE d.cDocType='DM' AND d.cDocNo=@legacy)) RAISERROR('Resolve active debit memo applications first.',16,1);
- IF @DocumentType='CM' AND (@status<>'ACTIVE' OR EXISTS(SELECT 1 FROM dbo.tDMCMHed WHERE cMemoNo=@legacy AND (nAmtPaid<>0 OR nPDCamt<>0)) OR EXISTS(SELECT 1 FROM dbo.tDMCMDet2 WHERE cMemoNo=@legacy) OR EXISTS(SELECT 1 FROM dbo.tORDet2 d JOIN dbo.tORHed h ON h.cORNo=d.cORNo AND h.cstatus<>'CANCELLED' WHERE d.cDocType='CM' AND d.cDocNo=@legacy)) RAISERROR('Resolve active memo applications first.',16,1);
+ DECLARE @cancelAppPrior nvarchar(max),@cancelAppActual nvarchar(max),@cancelAppCount int,@cancelAppSI varchar(10),@cancelAppAmt decimal(22,2);
+ IF @DocumentType='CM' BEGIN
+ IF @status<>'ACTIVE' OR EXISTS(SELECT 1 FROM dbo.tDMCMHed WHERE cMemoNo=@legacy AND ISNULL(nPDCamt,0)<>0) OR EXISTS(SELECT 1 FROM dbo.tDMCMDet2 WHERE cMemoNo=@legacy AND (cDocType<>'SI' OR nAppliedAmt<=0)) OR EXISTS(SELECT 1 FROM dbo.tORDet2 d JOIN dbo.tORHed h ON h.cORNo=d.cORNo AND h.cstatus<>'CANCELLED' WHERE d.cDocType='CM' AND d.cDocNo=@legacy) RAISERROR('Unsupported memo application or cancellation identity.',16,1);
+ SELECT @cancelAppCount=COUNT(*) FROM dbo.tDMCMDet2 WITH(UPDLOCK,HOLDLOCK) WHERE cMemoNo=@legacy;
+ SELECT @cancelAppActual=CONVERT(nvarchar(max),(SELECT CONVERT(varchar(10),RTRIM(cDocNo)) si,cDocDate dt,CONVERT(decimal(22,2),nDocAmt) balance,CONVERT(decimal(22,2),nAppliedAmt) amt,dApplied applied FROM dbo.tDMCMDet2 WHERE cMemoNo=@legacy AND cDocType='SI' ORDER BY cDocNo FOR XML RAW('app'),ROOT('applications'),TYPE));
+ SELECT @cancelAppPrior=SyncedSnapshot FROM dbo.tEDITransaction WITH(UPDLOCK,HOLDLOCK) WHERE IntegrationName='CreditApplications_MC_LIVE' AND DocumentNo=@SourceDocument AND Status='Synced';
+ IF @cancelAppCount>0 AND (@cancelAppPrior IS NULL OR @cancelAppPrior<>@cancelAppActual) RAISERROR('Memo application snapshot missing or drift detected.',16,1);
+ IF NOT EXISTS(SELECT 1 FROM dbo.tDMCMHed WHERE cMemoNo=@legacy AND nAmtPaid=ISNULL((SELECT SUM(nAppliedAmt) FROM dbo.tDMCMDet2 WHERE cMemoNo=@legacy),0)) RAISERROR('Memo paid amount differs from application rows.',16,1);
+ IF EXISTS(SELECT 1 FROM dbo.tDMCMDet2 d WHERE d.cMemoNo=@legacy AND (SELECT COUNT(*) FROM dbo.tSIHed h WITH(UPDLOCK,HOLDLOCK) WHERE h.cSINo=d.cDocNo AND h.cCustCode=@cust AND h.cstatus='ACTIVE' AND h.cSItype='CH')<>1) RAISERROR('Memo application target identity invalid.',16,1);
+ END;
  IF @DocumentType='SR' AND (@status<>'ACTIVE' OR EXISTS(SELECT 1 FROM dbo.tSaleRetHed WHERE cSRNo=@legacy AND (nPaidAmt<>0 OR nPDCamt<>0)) OR EXISTS(SELECT 1 FROM dbo.tSaleRetDet2 WHERE cSRNo=@legacy) OR EXISTS(SELECT 1 FROM dbo.tORDet2 d JOIN dbo.tORHed h ON h.cORNo=d.cORNo AND h.cstatus<>'CANCELLED' WHERE d.cDocType='SR' AND d.cDocNo=@legacy)) RAISERROR('Resolve active return applications first.',16,1);
  IF @DocumentType='SR'
  BEGIN
@@ -74,9 +83,13 @@ BEGIN
  IF @status<>'ACTIVE' OR (SELECT COUNT(*) FROM dbo.tORDet WHERE cORNo=@legacy AND cType IN ('C','D','G'))<>1 OR (SELECT COUNT(*) FROM dbo.tORDet WHERE cORNo=@legacy)<>1 RAISERROR('Unsupported receipt structure or status.',16,1);
  IF (SELECT COUNT(*) FROM dbo.tEDIReceivableDocumentMap WHERE SourceCompany=N'Multiplast Corporation' AND SourceDocType='LIVE:Payment Entry' AND SourceDocumentNo=@SourceDocument AND LegacyDocType='CM' AND SourceDetailKey='COLLECTION-DISCOUNT')>1 RAISERROR('Ambiguous generated memo mapping.',16,1);
  SELECT @cm=LegacyDocumentNo FROM dbo.tEDIReceivableDocumentMap WHERE SourceCompany=N'Multiplast Corporation' AND SourceDocType='LIVE:Payment Entry' AND SourceDocumentNo=@SourceDocument AND LegacyDocType='CM' AND SourceDetailKey='COLLECTION-DISCOUNT';
- IF EXISTS(SELECT 1 FROM dbo.tORDet2 WHERE cORNo=@legacy AND (cDocType NOT IN ('SI','CM') OR (cDocType='CM' AND ( @cm IS NULL OR cDocNo<>@cm)))) OR (@cm IS NOT NULL AND ((SELECT COUNT(*) FROM dbo.tDMCMHed WHERE cMemoNo=@cm AND cMemoType='CM' AND cCustCode=@cust AND cstatus='ACTIVE')<>1 OR (SELECT COUNT(*) FROM dbo.tORDet2 WHERE cORNo=@legacy AND cDocType='CM' AND cDocNo=@cm)<>1 OR EXISTS(SELECT 1 FROM dbo.tORDet2 WHERE cDocType='CM' AND cDocNo=@cm AND cORNo<>@legacy) OR EXISTS(SELECT 1 FROM dbo.tDMCMDet2 WHERE cMemoNo=@cm))) RAISERROR('Receipt or generated memo has unsupported applications.',16,1);
+ IF EXISTS(SELECT 1 FROM dbo.tORDet2 WHERE cORNo=@legacy AND (cDocType NOT IN ('SI','CM','DM') OR (cDocType='CM' AND ( @cm IS NULL OR cDocNo<>@cm)))) OR (@cm IS NOT NULL AND ((SELECT COUNT(*) FROM dbo.tDMCMHed WHERE cMemoNo=@cm AND cMemoType='CM' AND cCustCode=@cust AND cstatus='ACTIVE')<>1 OR (SELECT COUNT(*) FROM dbo.tORDet2 WHERE cORNo=@legacy AND cDocType='CM' AND cDocNo=@cm)<>1 OR EXISTS(SELECT 1 FROM dbo.tORDet2 WHERE cDocType='CM' AND cDocNo=@cm AND cORNo<>@legacy) OR EXISTS(SELECT 1 FROM dbo.tDMCMDet2 WHERE cMemoNo=@cm))) RAISERROR('Receipt or generated memo has unsupported applications.',16,1);
+ CREATE TABLE #dmReverse(memo varchar(10) NOT NULL PRIMARY KEY,applied decimal(22,2),paidBefore decimal(22,2),pdcBefore decimal(22,2),instrument char(1));
+ IF EXISTS(SELECT 1 FROM dbo.tORDet2 a WHERE a.cORNo=@legacy AND a.cDocType='DM' AND (a.nAmtApplied<=0 OR ISNULL(a.nevat,0)<>0 OR a.ccustcode<>@cust OR (SELECT COUNT(*) FROM dbo.tDMCMHed m WITH(UPDLOCK,HOLDLOCK) WHERE m.cMemoNo=a.cDocNo AND m.cMemoType='DM' AND m.cCustCode=@cust AND m.cstatus='ACTIVE')<>1 OR (SELECT COUNT(*) FROM dbo.tEDIReceivableDocumentMap m JOIN dbo.tEDITransaction t ON t.IntegrationName='DebitMemo_MC_LIVE' AND t.DocumentNo=m.SourceDocumentNo AND t.Status='Synced' AND t.LastAction IN ('INSERT','UPDATE','SKIP') AND t.SyncedSnapshot=m.LegacyDocumentNo WHERE m.SourceCompany=N'Multiplast Corporation' AND m.SourceDocType='LIVE:Journal Entry' AND m.SourceDetailKey='' AND m.LegacyDocType='DM' AND m.LegacyDocumentNo=a.cDocNo)<>1)) RAISERROR('Debit memo cancellation application identity invalid.',16,1);
+ INSERT #dmReverse SELECT a.cDocNo,SUM(a.nAmtApplied),m.nAmtPaid,m.nPDCamt,d.cType FROM dbo.tORDet2 a JOIN dbo.tDMCMHed m ON m.cMemoNo=a.cDocNo JOIN dbo.tORDet d ON d.cORNo=a.cORNo AND d.cCheckNo=a.cCheckNo WHERE a.cORNo=@legacy AND a.cDocType='DM' GROUP BY a.cDocNo,m.nAmtPaid,m.nPDCamt,d.cType;
+ IF EXISTS(SELECT 1 FROM #dmReverse WHERE (instrument='D' AND pdcBefore<applied) OR (instrument IN ('C','G') AND paidBefore<applied)) RAISERROR('Debit memo reversal balance invalid.',16,1);
  END;
- IF @Post=0 BEGIN COMMIT; SELECT 'PREVIEW_CANCEL' EDIAction,@DocumentType DocumentType,@SourceDocument SourceDocument,@legacy LegacyNo,@status CurrentStatus,@cm OwnedDiscountCM,@ready PostingEnabled; RETURN; END;
+ IF @Post=0 BEGIN COMMIT; SELECT 'PREVIEW_CANCEL' EDIAction,@DocumentType DocumentType,@SourceDocument SourceDocument,@legacy LegacyNo,@status CurrentStatus,@cm OwnedDiscountCM,@ready PostingEnabled,@cancelAppCount CMApplicationsToRemove; RETURN; END;
  IF @ready<>1 OR NOT EXISTS(SELECT 1 FROM dbo.tEDISettings WITH(UPDLOCK,HOLDLOCK) WHERE IntegrationName=@integration AND Enabled=1 AND (@DocumentType='DM' OR (SourceWarehouse=@sourcewh AND LegacyWarehouse=@legacywh)) AND CutoverDate<=@modified AND PilotOrder IS NULL) RAISERROR('Cancellation posting disabled or identity exempt.',16,1);
  IF @DocumentType='SO' BEGIN
  UPDATE dbo.tSalesOrderHed SET cstatus='CANCELLED',dCancelDate=@modified,dmodidate=@modified,cmodiby='EDI' WHERE cSONo=@legacy AND cstatus=@status;
@@ -86,11 +99,27 @@ BEGIN
  IF @DocumentType='DR' BEGIN UPDATE dbo.tDRHed SET cstatus='CANCELLED',dmodidate=@modified,cmodiby='EDI' WHERE cDRNo=@legacy AND cstatus=@status; IF @@ROWCOUNT<>1 RAISERROR('DR cancellation row mismatch.',16,1); END;
  IF @DocumentType='SI' BEGIN UPDATE dbo.tSIHed SET cstatus='CANCELLED',dmodidate=@modified,cmodiby='EDI' WHERE cSINo=@legacy AND cstatus=@status; IF @@ROWCOUNT<>1 RAISERROR('SI cancellation row mismatch.',16,1); END;
  IF @DocumentType='DM' BEGIN UPDATE dbo.tDMCMHed SET cstatus='CANCELLED',dmodidate=@modified,cmodiby='EDI' WHERE cMemoNo=@legacy AND cstatus=@status; IF @@ROWCOUNT<>1 RAISERROR('DM cancellation row mismatch.',16,1); END;
- IF @DocumentType='CM' BEGIN UPDATE dbo.tDMCMHed SET cstatus='CANCELLED',dmodidate=@modified,cmodiby='EDI' WHERE cMemoNo=@legacy AND cstatus=@status; IF @@ROWCOUNT<>1 RAISERROR('CM cancellation row mismatch.',16,1); END;
+ IF @DocumentType='CM' BEGIN
+ IF @cancelAppCount>0 BEGIN
+ DECLARE cancelApps CURSOR LOCAL FAST_FORWARD FOR SELECT cDocNo,nAppliedAmt FROM dbo.tDMCMDet2 WHERE cMemoNo=@legacy AND cDocType='SI' ORDER BY cDocNo;
+ OPEN cancelApps; FETCH NEXT FROM cancelApps INTO @cancelAppSI,@cancelAppAmt;
+ WHILE @@FETCH_STATUS=0 BEGIN
+ DELETE dbo.tDMCMDet2 WHERE cMemoNo=@legacy AND cDocType='SI' AND cDocNo=@cancelAppSI AND nAppliedAmt=@cancelAppAmt;
+ IF @@ROWCOUNT<>1 RAISERROR('Memo cancellation application row mismatch.',16,1);
+ FETCH NEXT FROM cancelApps INTO @cancelAppSI,@cancelAppAmt;
+ END;
+ CLOSE cancelApps; DEALLOCATE cancelApps;
+ END;
+ IF EXISTS(SELECT 1 FROM dbo.tDMCMDet2 WHERE cMemoNo=@legacy) OR NOT EXISTS(SELECT 1 FROM dbo.tDMCMHed WHERE cMemoNo=@legacy AND nAmtPaid=0 AND ISNULL(nPDCamt,0)=0) RAISERROR('Native memo unapplication did not reconcile.',16,1);
+ UPDATE dbo.tDMCMHed SET cstatus='CANCELLED',dmodidate=@modified,cmodiby='EDI' WHERE cMemoNo=@legacy AND cstatus=@status;
+ IF @@ROWCOUNT<>1 RAISERROR('CM cancellation row mismatch.',16,1);
+ UPDATE dbo.tEDITransaction SET SyncedSnapshot=N'<applications/>',LastAction='CANCEL',LastSyncDate=GETDATE(),LastAttemptDate=GETDATE() WHERE IntegrationName='CreditApplications_MC_LIVE' AND DocumentNo=@SourceDocument AND Status='Synced';
+ END;
  IF @DocumentType='SR' BEGIN UPDATE dbo.tSaleRetHed SET cstatus='CANCELLED',dmodidate=@modified,cmodiby='EDI' WHERE cSRNo=@legacy AND cstatus=@status; IF @@ROWCOUNT<>1 RAISERROR('SR cancellation row mismatch.',16,1); END;
  IF @DocumentType='OR' BEGIN
  UPDATE dbo.tORHed SET cstatus='CANCELLED',dmodidate=@modified,cmodiby='EDI' WHERE cORNo=@legacy AND cstatus=@status;
  IF @@ROWCOUNT<>1 RAISERROR('OR cancellation row mismatch.',16,1);
+ IF EXISTS(SELECT 1 FROM #dmReverse x WHERE NOT EXISTS(SELECT 1 FROM dbo.tDMCMHed m WHERE m.cMemoNo=x.memo AND m.cstatus='ACTIVE' AND m.nAmtPaid=x.paidBefore-CASE WHEN x.instrument IN ('C','G') THEN x.applied ELSE 0 END AND m.nPDCamt=x.pdcBefore-CASE WHEN x.instrument='D' THEN x.applied ELSE 0 END)) RAISERROR('Native OR reversal did not restore debit memo balance.',16,1);
  IF @cm IS NOT NULL BEGIN UPDATE dbo.tDMCMHed SET cstatus='CANCELLED',dmodidate=@modified,cmodiby='EDI' WHERE cMemoNo=@cm AND cstatus='ACTIVE' AND nAmtPaid=0 AND nPDCamt=0; IF @@ROWCOUNT<>1 RAISERROR('Native OR reversal did not release generated memo.',16,1); END;
  END;
  UPDATE dbo.tEDITransaction SET LastAction='CANCEL',LastSyncDate=GETDATE(),LastAttemptDate=GETDATE(),ErrorMessage=NULL,RetryCount=0 WHERE IntegrationName=@integration AND DocumentNo=@SourceDocument AND Status='Synced';

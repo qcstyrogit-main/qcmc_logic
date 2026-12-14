@@ -1,21 +1,25 @@
-CREATE PROCEDURE dbo.sp_EDI_LiveQueueIntake @FromModified datetime,@ToModified datetime,@MaxPerType int=200,@Persist bit=0 AS
+ALTER PROCEDURE dbo.sp_EDI_LiveQueueIntake @FromModified datetime,@ToModified datetime,@MaxPerType int=200,@Persist bit=0 AS
 BEGIN
 SET NOCOUNT ON; SET XACT_ABORT ON;
 IF @Persist IS NULL OR @@TRANCOUNT<>0 OR DATEPART(ms,@FromModified)<>0 OR DATEPART(ms,@ToModified)<>0 BEGIN RAISERROR('Queue requires whole-second scan boundaries and no ambient transaction.',16,1); RETURN; END;
 IF @Persist=1 AND (NOT EXISTS(SELECT 1 FROM dbo.tEDISettings WHERE IntegrationName='LiveBatch_MC_LIVE' AND Enabled=1 AND PilotOrder IS NULL) OR @ToModified>DATEADD(minute,-5,GETDATE())) BEGIN RAISERROR('Queue persistence disabled or scan cutoff too recent.',16,1); RETURN; END;
 IF DB_NAME()<>'ARISMC' OR @FromModified IS NULL OR @ToModified IS NULL OR @FromModified>=@ToModified OR DATEDIFF(day,@FromModified,@ToModified)>7 OR @MaxPerType IS NULL OR @MaxPerType NOT BETWEEN 1 AND 1000 BEGIN RAISERROR('Specify a bounded modified-time window of at most seven days and limit 1 to 1000.',16,1); RETURN; END;
-DECLARE @db nvarchar(100),@r nvarchar(max),@q nvarchar(max),@f varchar(19),@t varchar(19),@lim varchar(12),@filter nvarchar(500);
+DECLARE @db nvarchar(100),@r nvarchar(max),@q nvarchar(max),@f varchar(19),@t varchar(19),@lim varchar(12),@filter nvarchar(500),@orFilter nvarchar(1000),@pleModified nvarchar(1000),@creditModified nvarchar(1200),@creditFilter nvarchar(1800);
 SET @db=NCHAR(96)+N'_8d91d7e272ff3204'+NCHAR(96)+N'.'+NCHAR(96);
 SET @f=CONVERT(varchar(19),@FromModified,120); SET @t=CONVERT(varchar(19),@ToModified,120); SET @lim=CONVERT(varchar(12),@MaxPerType+1);
 SET @filter=N' AND s.company=''Multiplast Corporation'' AND s.modified>='''+@f+''' AND s.modified<'''+@t+''' ORDER BY s.modified,s.name LIMIT '+@lim;
+SET @pleModified=N'(SELECT MAX(l.modified) FROM '+@db+N'tabPayment Ledger Entry'+NCHAR(96)+N' l WHERE l.voucher_type=''Payment Entry'' AND l.voucher_no=s.name)';
+SET @orFilter=N' AND s.company=''Multiplast Corporation'' AND (s.modified>='''+@f+''' AND s.modified<'''+@t+''' OR EXISTS (SELECT 1 FROM '+@db+N'tabPayment Ledger Entry'+NCHAR(96)+N' l WHERE l.voucher_type=''Payment Entry'' AND l.voucher_no=s.name AND l.modified>='''+@f+''' AND l.modified<'''+@t+''')) ORDER BY GREATEST(s.modified,IFNULL('+@pleModified+',s.modified)),s.name LIMIT '+@lim;
+SET @creditModified=N'(SELECT MAX(l.modified) FROM '+@db+N'tabPayment Ledger Entry'+NCHAR(96)+N' l WHERE (l.voucher_type=''Sales Invoice'' AND l.voucher_no=s.name) OR (l.against_voucher_type=''Sales Invoice'' AND l.against_voucher_no=s.name))';
+SET @creditFilter=N' AND s.company=''Multiplast Corporation'' AND (s.modified>='''+@f+''' AND s.modified<'''+@t+''' OR (s.is_return=1 AND EXISTS (SELECT 1 FROM '+@db+N'tabPayment Ledger Entry'+NCHAR(96)+N' l WHERE ((l.voucher_type=''Sales Invoice'' AND l.voucher_no=s.name) OR (l.against_voucher_type=''Sales Invoice'' AND l.against_voucher_no=s.name)) AND l.modified>='''+@f+''' AND l.modified<'''+@t+'''))) ORDER BY IF(s.is_return=1,GREATEST(s.modified,IFNULL('+@creditModified+',s.modified)),s.modified),s.name LIMIT '+@lim;
 CREATE TABLE #q(SourceType varchar(20),DocumentNo varchar(140),SourceStatus int,Modified datetime,Warehouse varchar(140),LegacyNo varchar(140),SourceRef varchar(140),LegacyRef varchar(140),Mode varchar(140),ReferenceCount int);
 SET @r=N'SELECT ''SO'',s.name,s.docstatus,s.modified,s.set_warehouse,s.name,NULL,NULL,s.status,0 FROM '+@db+N'tabSales Order'+NCHAR(96)+N' s WHERE 1=1'+@filter;
 SET @q=N'SELECT * FROM OPENQUERY(QCMC, '''+REPLACE(@r,'''','''''')+N''')'; INSERT #q EXEC sp_executesql @q;
 SET @r=N'SELECT IF(s.is_return=1,''RETURN_DN'',''DR''),s.name,s.docstatus,s.modified,s.set_warehouse,s.custom_dr_number,IF(s.is_return=1,s.return_against,(SELECT MIN(i.against_sales_order) FROM '+@db+N'tabDelivery Note Item'+NCHAR(96)+N' i WHERE i.parent=s.name)),NULL,NULL,(SELECT COUNT(DISTINCT NULLIF(i.against_sales_order,'''')) FROM '+@db+N'tabDelivery Note Item'+NCHAR(96)+N' i WHERE i.parent=s.name) FROM '+@db+N'tabDelivery Note'+NCHAR(96)+N' s WHERE 1=1'+@filter;
 SET @q=N'SELECT * FROM OPENQUERY(QCMC, '''+REPLACE(@r,'''','''''')+N''')'; INSERT #q EXEC sp_executesql @q;
-SET @r=N'SELECT CASE WHEN s.is_return=0 THEN ''SI'' WHEN s.update_stock=1 OR EXISTS(SELECT 1 FROM '+@db+N'tabSales Invoice Item'+NCHAR(96)+N' i JOIN '+@db+N'tabDelivery Note'+NCHAR(96)+N' d ON d.name=i.delivery_note WHERE i.parent=s.name AND d.is_return=1) THEN ''SR'' ELSE ''CM'' END,s.name,s.docstatus,s.modified,IF(s.is_return=1,COALESCE(o.set_warehouse,s.set_warehouse),s.set_warehouse),s.custom_invoice_number,s.return_against,s.custom_delivery_number,NULL,0 FROM '+@db+N'tabSales Invoice'+NCHAR(96)+N' s LEFT JOIN '+@db+N'tabSales Invoice'+NCHAR(96)+N' o ON o.name=s.return_against WHERE 1=1'+@filter;
+SET @r=N'SELECT CASE WHEN s.is_return=0 THEN ''SI'' WHEN s.update_stock=1 OR EXISTS(SELECT 1 FROM '+@db+N'tabSales Invoice Item'+NCHAR(96)+N' i JOIN '+@db+N'tabDelivery Note'+NCHAR(96)+N' d ON d.name=i.delivery_note WHERE i.parent=s.name AND d.is_return=1) THEN ''SR'' ELSE ''CM'' END,s.name,s.docstatus,IF(s.is_return=1,GREATEST(s.modified,IFNULL('+@creditModified+N',s.modified)),s.modified),IF(s.is_return=1,COALESCE(o.set_warehouse,s.set_warehouse),s.set_warehouse),s.custom_invoice_number,s.return_against,s.custom_delivery_number,NULL,0 FROM '+@db+N'tabSales Invoice'+NCHAR(96)+N' s LEFT JOIN '+@db+N'tabSales Invoice'+NCHAR(96)+N' o ON o.name=s.return_against WHERE 1=1'+@creditFilter;
 SET @q=N'SELECT * FROM OPENQUERY(QCMC, '''+REPLACE(@r,'''','''''')+N''')'; INSERT #q EXEC sp_executesql @q;
-SET @r=N'SELECT ''OR'',s.name,s.docstatus,s.modified,(SELECT MIN(i.set_warehouse) FROM '+@db+N'tabPayment Entry Reference'+NCHAR(96)+N' r JOIN '+@db+N'tabSales Invoice'+NCHAR(96)+N' i ON i.name=r.reference_name AND r.reference_doctype=''Sales Invoice'' WHERE r.parent=s.name),NULL,(SELECT MIN(r.reference_name) FROM '+@db+N'tabPayment Entry Reference'+NCHAR(96)+N' r WHERE r.parent=s.name),(SELECT MIN(i.custom_invoice_number) FROM '+@db+N'tabPayment Entry Reference'+NCHAR(96)+N' r JOIN '+@db+N'tabSales Invoice'+NCHAR(96)+N' i ON i.name=r.reference_name AND r.reference_doctype=''Sales Invoice'' WHERE r.parent=s.name),s.mode_of_payment,(SELECT COUNT(*) FROM '+@db+N'tabPayment Entry Reference'+NCHAR(96)+N' r WHERE r.parent=s.name) FROM '+@db+N'tabPayment Entry'+NCHAR(96)+N' s WHERE s.payment_type=''Receive'''+@filter;
+SET @r=N'SELECT ''OR'',s.name,s.docstatus,GREATEST(s.modified,IFNULL('+@pleModified+N',s.modified)),(SELECT MIN(i.set_warehouse) FROM '+@db+N'tabPayment Entry Reference'+NCHAR(96)+N' r JOIN '+@db+N'tabSales Invoice'+NCHAR(96)+N' i ON i.name=r.reference_name AND r.reference_doctype=''Sales Invoice'' WHERE r.parent=s.name),NULL,(SELECT MIN(r.reference_name) FROM '+@db+N'tabPayment Entry Reference'+NCHAR(96)+N' r WHERE r.parent=s.name),(SELECT MIN(i.custom_invoice_number) FROM '+@db+N'tabPayment Entry Reference'+NCHAR(96)+N' r JOIN '+@db+N'tabSales Invoice'+NCHAR(96)+N' i ON i.name=r.reference_name AND r.reference_doctype=''Sales Invoice'' WHERE r.parent=s.name),s.mode_of_payment,(SELECT COUNT(*) FROM '+@db+N'tabPayment Entry Reference'+NCHAR(96)+N' r WHERE r.parent=s.name) FROM '+@db+N'tabPayment Entry'+NCHAR(96)+N' s WHERE s.payment_type=''Receive'''+@orFilter;
 SET @q=N'SELECT * FROM OPENQUERY(QCMC, '''+REPLACE(@r,'''','''''')+N''')'; INSERT #q EXEC sp_executesql @q;
 SET @r=N'SELECT IF(s.voucher_type=''Debit Note'',''DM'',''JE_CREDIT''),s.name,s.docstatus,s.modified,NULL,NULL,NULL,NULL,s.voucher_type,0 FROM '+@db+N'tabJournal Entry'+NCHAR(96)+N' s WHERE s.voucher_type IN (''Debit Note'',''Credit Note'')'+@filter;
 SET @q=N'SELECT * FROM OPENQUERY(QCMC, '''+REPLACE(@r,'''','''''')+N''')'; INSERT #q EXEC sp_executesql @q;
@@ -41,17 +45,12 @@ WHEN SourceStatus=2 AND TrackingStatus IS NULL THEN 'UNTRACKED_CANCELLED'
 WHEN SourceStatus=2 AND LastAction='CANCEL' THEN 'CANCELLATION_REPLAY'
 WHEN SourceStatus=2 AND ProcedureName IS NOT NULL THEN 'CANCEL_PREVIEW'
 WHEN SourceStatus<>1 THEN 'SOURCE_STATUS_REVIEW'
-WHEN SourceType='DM' THEN 'MC_DM_RESULT_REVIEW'
-WHEN SourceType='SR' THEN 'MC_SR_GRADE_REVIEW'
-WHEN SourceType<>'DM' AND ISNULL(Warehouse,'') NOT IN ('FG - MC1','FG - Laguna - MC','FG - CDO - MC','FG - Davao - MC','FG - Iloilo - MC','FG - La Union - MC','FG - Pampanga - MC','FG - Bacolod - MC','FG - Quezon - MC','FG - Cebu - MC','FG - Zamboanga - MC') THEN 'WAREHOUSE_REVIEW'
+WHEN SourceType<>'DM' AND NOT(SourceType='OR' AND ISNULL(Warehouse,'')='') AND ISNULL(Warehouse,'') NOT IN ('FG - MC1','FG - Laguna - MC','FG - CDO - MC','FG - Davao - MC','FG - Iloilo - MC','FG - La Union - MC','FG - Pampanga - MC','FG - Bacolod - MC','FG - Quezon - MC','FG - Cebu - MC','FG - Zamboanga - MC') THEN 'WAREHOUSE_REVIEW'
 
 WHEN SourceType='DR' AND (ReferenceCount<>1 OR ISNULL(LEN(LegacyNo),0) NOT BETWEEN 1 AND 10 OR ISNULL(SourceRef,'')='') THEN 'DR_REFERENCE_REVIEW'
 WHEN SourceType='SI' AND (ISNULL(LEN(LegacyNo),0) NOT BETWEEN 1 AND 10 OR ISNULL(LEN(LegacyRef),0) NOT BETWEEN 1 AND 10) THEN 'SI_REFERENCE_REVIEW'
 WHEN ProcedureName IS NULL OR OBJECT_ID('dbo.'+ProcedureName,'P') IS NULL THEN 'WRITER_NOT_INSTALLED'
-WHEN SourceType='OR' AND ISNULL(Warehouse,'')='' THEN 'RECEIPT_REFERENCE_OR_ROUTE_REVIEW'
-WHEN SourceType='OR' AND Mode='Cash' THEN 'CASH_ROUTE_GUARD_PENDING'
 WHEN SourceType='OR' AND NOT EXISTS(SELECT 1 FROM dbo.tEDIReceivableModeMap m WHERE m.SourceMode=p.Mode COLLATE DATABASE_DEFAULT AND m.Enabled=1) THEN 'PAYMENT_MODE_DISABLED'
-WHEN SourceType='SR' THEN 'RETURN_GRADE_REVIEW'
 WHEN SourceType='DR' AND NOT EXISTS(SELECT 1 FROM dbo.tEDITransaction x WHERE x.IntegrationName='SalesOrder_MC_LIVE' AND x.DocumentNo=p.SourceRef COLLATE DATABASE_DEFAULT AND x.Status='Synced' AND x.LastAction IN ('INSERT','UPDATE')) THEN 'WAIT_SO'
 WHEN SourceType='SI' AND NOT EXISTS(SELECT 1 FROM dbo.tEDITransaction x WHERE x.IntegrationName='DeliveryNote_MC_LIVE' AND x.Status='Synced' AND x.LastAction IN ('INSERT','UPDATE') AND LEFT(x.SyncedSnapshot,CHARINDEX('|',x.SyncedSnapshot+'|')-1)=p.LegacyRef COLLATE DATABASE_DEFAULT) THEN 'WAIT_DR'
 WHEN SourceType IN ('CM','SR') AND NOT EXISTS(SELECT 1 FROM dbo.tEDITransaction x WHERE x.IntegrationName='SalesInvoice_MC_LIVE' AND x.DocumentNo=p.SourceRef COLLATE DATABASE_DEFAULT AND x.Status='Synced' AND x.LastAction IN ('INSERT','UPDATE')) THEN 'WAIT_SI'
@@ -63,13 +62,43 @@ ELSE 'INSERT_PREVIEW' END PlanStatus INTO #result FROM #plan p;
 SELECT CASE WHEN SourceType IN ('DR','RETURN_DN') THEN 'DN' WHEN SourceType IN ('SI','CM','SR') THEN 'SI' WHEN SourceType IN ('DM','JE_CREDIT') THEN 'JE' ELSE SourceType END+':'+DocumentNo QueueKey,
  SourceType,DocumentNo,SourceStatus,Modified,Warehouse,Mode,SequenceNo,PlanStatus,
  CONVERT(nvarchar(max),(SELECT p.SourceType typ,p.DocumentNo doc,p.SourceStatus ds,CONVERT(varchar(23),p.Modified,121) modified,p.Warehouse wh,p.Mode mode,p.LegacyNo legacy,p.SourceRef source_ref,p.LegacyRef legacy_ref,p.ReferenceCount refs FOR XML RAW('source'),TYPE)) SourceVersion,
- CASE WHEN SourceStatus=0 THEN 'DRAFT' WHEN PlanStatus IN ('INSERT_PREVIEW','RECHECK_PREVIEW','CANCEL_PREVIEW','CANCELLATION_REPLAY','WAIT_SO','WAIT_DR','WAIT_SI') THEN 'QUEUED' ELSE 'REVIEW' END DesiredStatus
+ CASE WHEN SourceStatus=0 THEN 'DRAFT' WHEN PlanStatus IN ('INSERT_PREVIEW','RECHECK_PREVIEW','CANCEL_PREVIEW','CANCELLATION_REPLAY') THEN 'QUEUED' ELSE 'REVIEW' END DesiredStatus
 INTO #intake FROM #result p;
 IF EXISTS(SELECT 1 FROM #intake WHERE LEN(QueueKey)>140) OR EXISTS(SELECT 1 FROM #intake GROUP BY QueueKey HAVING COUNT(*)<>1) BEGIN RAISERROR('Ambiguous or oversized queue identity.',16,1); RETURN; END;
 DECLARE @queue varchar(50),@control varchar(50),@last datetime,@stamp varchar(23),@lock int,@new int,@changed int,@err nvarchar(2048);
 SET @queue='LiveQueue_MC_META'; SET @control='LiveQueue_MC_CTL'; SET @stamp=CONVERT(varchar(23),@ToModified,121);
+-- Review rows can become eligible after a parent is synchronized, even when the source was not modified again.
+CREATE TABLE #wait(QueueKey varchar(140),Reason varchar(40),SourceRef varchar(140),LegacyRef varchar(140));
+DECLARE @waitKey varchar(140),@waitReason varchar(40),@waitPayload nvarchar(max),@waitHandle int;
+SET @waitHandle=NULL;
+DECLARE waitq CURSOR LOCAL FAST_FORWARD FOR SELECT DocumentNo,ErrorMessage,SyncedSnapshot FROM dbo.tEDITransaction WHERE IntegrationName=@queue AND Status='REVIEW' AND ErrorMessage IN ('WAIT_SO','WAIT_DR','WAIT_SI','WAIT_DM');
+OPEN waitq; FETCH NEXT FROM waitq INTO @waitKey,@waitReason,@waitPayload;
+WHILE @@FETCH_STATUS=0 BEGIN
+ EXEC sp_xml_preparedocument @waitHandle OUTPUT,@waitPayload;
+ INSERT #wait SELECT @waitKey,@waitReason,source_ref,legacy_ref FROM OPENXML(@waitHandle,'/source',1) WITH(source_ref varchar(140),legacy_ref varchar(140));
+ EXEC sp_xml_removedocument @waitHandle; SET @waitHandle=NULL;
+ FETCH NEXT FROM waitq INTO @waitKey,@waitReason,@waitPayload;
+END; CLOSE waitq; DEALLOCATE waitq;
+-- Recheck all current Journal Entry references of durable WAIT_DM receipts.
+CREATE TABLE #dmwait(QueueKey varchar(140),SourceDoc varchar(140),MemoDoc varchar(140));
+DECLARE @dmKey varchar(140),@dmDoc varchar(140);
+DECLARE dmwait CURSOR LOCAL FAST_FORWARD FOR SELECT QueueKey FROM #wait WHERE Reason='WAIT_DM' AND QueueKey LIKE 'OR:ACC-REC-%' AND SUBSTRING(QueueKey,4,140) NOT LIKE '%[^a-zA-Z0-9-]%';
+OPEN dmwait; FETCH NEXT FROM dmwait INTO @dmKey;
+WHILE @@FETCH_STATUS=0 BEGIN
+ SET @dmDoc=SUBSTRING(@dmKey,4,140);
+ SET @r=N'SELECT ''OR:'+@dmDoc+''',p.name,r.reference_name FROM '+@db+N'tabPayment Entry'+NCHAR(96)+N' p JOIN '+@db+N'tabPayment Entry Reference'+NCHAR(96)+N' r ON r.parent=p.name WHERE p.name='''+@dmDoc+''' AND p.docstatus=1 AND p.company=''Multiplast Corporation'' AND r.reference_doctype=''Journal Entry''';
+ SET @q=N'SELECT * FROM OPENQUERY(QCMC, '''+REPLACE(@r,'''','''''')+N''')'; INSERT #dmwait EXEC sp_executesql @q;
+ FETCH NEXT FROM dmwait INTO @dmKey;
+END; CLOSE dmwait; DEALLOCATE dmwait;
+SELECT DISTINCT d.QueueKey INTO #dmready FROM #dmwait d WHERE NOT EXISTS(SELECT 1 FROM #dmwait a WHERE a.QueueKey=d.QueueKey AND (SELECT COUNT(*) FROM dbo.tEDIReceivableDocumentMap m JOIN dbo.tEDITransaction t ON t.IntegrationName='DebitMemo_MC_LIVE' AND t.DocumentNo=m.SourceDocumentNo AND t.Status='Synced' AND t.LastAction IN ('INSERT','UPDATE','SKIP') AND t.SyncedSnapshot=m.LegacyDocumentNo WHERE m.SourceCompany=N'Multiplast Corporation' AND m.SourceDocType='LIVE:Journal Entry' AND m.SourceDocumentNo=a.MemoDoc COLLATE DATABASE_DEFAULT AND m.SourceDetailKey='' AND m.LegacyDocType='DM')<>1);
+SELECT w.QueueKey INTO #reopen FROM #wait w WHERE NOT EXISTS(SELECT 1 FROM #intake i WHERE i.QueueKey=w.QueueKey COLLATE DATABASE_DEFAULT) AND (
+ (w.Reason='WAIT_DM' AND EXISTS(SELECT 1 FROM #dmready d WHERE d.QueueKey=w.QueueKey))
+ OR (w.Reason='WAIT_SO' AND EXISTS(SELECT 1 FROM dbo.tEDITransaction x WHERE x.IntegrationName='SalesOrder_MC_LIVE' AND x.DocumentNo=w.SourceRef COLLATE DATABASE_DEFAULT AND x.Status='Synced' AND x.LastAction IN ('INSERT','UPDATE')))
+ OR (w.Reason='WAIT_DR' AND EXISTS(SELECT 1 FROM dbo.tEDITransaction x WHERE x.IntegrationName='DeliveryNote_MC_LIVE' AND x.Status='Synced' AND x.LastAction IN ('INSERT','UPDATE') AND LEFT(x.SyncedSnapshot,CHARINDEX('|',x.SyncedSnapshot+'|')-1)=w.LegacyRef COLLATE DATABASE_DEFAULT))
+ OR (w.Reason='WAIT_SI' AND EXISTS(SELECT 1 FROM dbo.tEDITransaction x WHERE x.IntegrationName='SalesInvoice_MC_LIVE' AND x.DocumentNo=w.SourceRef COLLATE DATABASE_DEFAULT AND x.Status='Synced' AND x.LastAction IN ('INSERT','UPDATE'))));
 IF @Persist=0 BEGIN
  SELECT i.SourceType,i.DocumentNo,i.QueueKey,i.Modified,i.PlanStatus,i.DesiredStatus,CASE WHEN t.DocumentNo IS NULL THEN 'NEW' WHEN CONVERT(varbinary(max),t.SyncedSnapshot)<>CONVERT(varbinary(max),i.SourceVersion) THEN 'SOURCE_CHANGED' WHEN t.Status='REVIEW' AND i.DesiredStatus='QUEUED' THEN 'REOPEN' ELSE 'UNCHANGED' END IntakeAction FROM #intake i LEFT JOIN dbo.tEDITransaction t ON t.IntegrationName=@queue AND t.DocumentNo=i.QueueKey COLLATE DATABASE_DEFAULT ORDER BY i.SequenceNo,i.Modified,i.DocumentNo;
+ SELECT QueueKey,'DEPENDENCY_RESOLVED' IntakeAction FROM #reopen ORDER BY QueueKey;
  SELECT 'INTAKE_PREVIEW' EDIAction,COUNT(*) Documents,0 CheckpointAdvanced FROM #intake; RETURN;
 END;
 BEGIN TRY
@@ -84,6 +113,10 @@ BEGIN TRY
  FROM dbo.tEDITransaction t JOIN #intake i ON t.DocumentNo=i.QueueKey COLLATE DATABASE_DEFAULT
  WHERE t.IntegrationName=@queue AND (CONVERT(varbinary(max),t.SyncedSnapshot)<>CONVERT(varbinary(max),i.SourceVersion) OR t.SyncedSnapshot IS NULL OR (t.Status='REVIEW' AND i.DesiredStatus='QUEUED'));
  SET @changed=@@ROWCOUNT;
+ UPDATE t SET Status='QUEUED',LastAttemptDate=NULL,RetryCount=0,ErrorMessage='DEPENDENCY_RESOLVED'
+ FROM dbo.tEDITransaction t JOIN #reopen r ON r.QueueKey=t.DocumentNo COLLATE DATABASE_DEFAULT
+ WHERE t.IntegrationName=@queue AND t.Status='REVIEW' AND t.ErrorMessage IN ('WAIT_SO','WAIT_DR','WAIT_SI','WAIT_DM');
+ SET @changed=@changed+@@ROWCOUNT;
  INSERT dbo.tEDITransaction(IntegrationName,DocumentNo,SyncedSnapshot,LastAction,Status,LastAttemptDate,RetryCount,ErrorMessage)
  SELECT @queue,i.QueueKey,i.SourceVersion,i.SourceType,i.DesiredStatus,NULL,0,i.PlanStatus FROM #intake i
  WHERE NOT EXISTS(SELECT 1 FROM dbo.tEDITransaction t WITH(UPDLOCK,HOLDLOCK) WHERE t.IntegrationName=@queue AND t.DocumentNo=i.QueueKey COLLATE DATABASE_DEFAULT);

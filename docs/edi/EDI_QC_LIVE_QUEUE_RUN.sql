@@ -1,4 +1,4 @@
-CREATE PROCEDURE dbo.sp_EDI_RunLiveQueue @MaxDispatch int=20,@Post bit=0 AS
+ALTER PROCEDURE dbo.sp_EDI_RunLiveQueue @MaxDispatch int=20,@Post bit=0 AS
 BEGIN
 SET NOCOUNT ON;
 IF DB_NAME()<>'ARIS' OR @Post IS NULL OR @MaxDispatch IS NULL OR @MaxDispatch NOT BETWEEN 1 AND 100 OR @@TRANCOUNT<>0 BEGIN RAISERROR('Invalid queue runner arguments.',16,1); RETURN; END;
@@ -57,7 +57,11 @@ WHILE @@FETCH_STATUS=0 BEGIN
  EXEC @result=dbo.sp_EDI_CreateReceipt_Live @PaymentEntry=@doc,@Post=1;
  END;
  ELSE RAISERROR('Writer not approved.',16,1);
- IF @result=10 AND EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName=@integration AND DocumentNo=@doc AND Status='Synced' AND ((@ds=2 AND LastAction='CANCEL') OR (@ds=1 AND LastAction IN ('INSERT','UPDATE')))) SET @outcome='DONE';
+ IF @ds=1 AND @typ IN ('CM','SR') AND @result=10 BEGIN
+  EXEC @result=dbo.sp_EDI_SyncCreditApplications_Live @CreditNote=@doc,@Post=1;
+ END;
+ IF @result=10 AND EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName=@integration AND DocumentNo=@doc AND Status='Synced' AND ((@ds=2 AND LastAction='CANCEL') OR (@ds=1 AND LastAction IN ('INSERT','UPDATE')))) AND (@ds=2 OR @typ NOT IN ('CM','SR') OR EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='CreditApplications_QC_LIVE' AND DocumentNo=@doc AND Status='Synced' AND LastAction IN ('UPDATE','SKIP'))) SET @outcome='DONE';
+ ELSE IF @typ='OR' AND @ds=1 AND @result=21 BEGIN SET @outcome='REVIEW'; SET @msg='WAIT_DM'; END
  ELSE BEGIN SET @outcome='REVIEW'; SET @msg='Current invocation did not confirm success; inspect writer result.'; END;
  END TRY BEGIN CATCH IF XACT_STATE()<>0 ROLLBACK; SET @outcome='RETRY'; SET @msg=ERROR_MESSAGE(); END CATCH;
  END;
