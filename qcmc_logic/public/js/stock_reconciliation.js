@@ -737,6 +737,7 @@ frappe.ui.form.on("Stock Reconciliation", {
 		qcmc_configure_physical_count_grid(frm, for_recon, show_calculation_fields);
 		frm.refresh_field("items");
 		frm.toggle_display("custom_physical_count_results_section", physical_count);
+		frm.toggle_display("custom_physical_count_results", !!physical_count);
 		frm.toggle_display("custom_physical_count_results_summary", false);
 		if (!physical_count) return;
 		const v2_active=!frm.is_new()&&await qcmc_v2_operational_buttons(frm);
@@ -749,7 +750,7 @@ frappe.ui.form.on("Stock Reconciliation", {
 			await qcmc_v2_cost_buttons(frm);
 		}
 		frm.add_custom_button(__("Check Items Location"), () => qcmc_check_items_location(frm), __("Physical Count"));
-		if (draft_physical_count && !v2_active) {
+		if (draft_physical_count && !v2_active && !frm.is_new()) {
 			await qcmc_load_reconciliation_review(frm);
 			frm.add_custom_button(__("Show Warehouse Stock With No Counts"), () => {
 				qcmc_show_reconciliation_review(frm);

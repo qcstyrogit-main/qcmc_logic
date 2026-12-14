@@ -91,6 +91,88 @@ class TestScheduleSplit(TestCase):
 		with patch.object(split, "_draft_quantity", return_value=0):
 			split._validate_dn_allocation(doc)
 
+	def _delivery_note_for_logistics_test(self, status=0):
+		row = Record(name="ROW", so_detail="SOURCE", against_sales_order="SO",
+			item_code="ITEM", warehouse="WH", qty=10, stock_qty=10,
+			uom="Unit", stock_uom="Unit", conversion_factor=1,
+			custom_so_delivery_schedule="SCHEDULE", delivery_date="2026-11-06")
+		doc = Record(name="DN", doctype="Delivery Note", docstatus=status,
+			company="QC", customer="CUSTOMER", is_return=0,
+			workflow_state="To Deliver and Bill", items=[row],
+			driver="OLD", driver_name="Old Driver", vehicle_no="OLD",
+			delivery_trip="OLD-TRIP", lr_no="OLD-TRIP", lr_date="2026-11-06")
+		previous = deepcopy(doc)
+		doc.is_new = lambda: False
+		doc.get_all_children = lambda: doc.items
+		doc.get_doc_before_save = lambda: previous
+		doc.driver = "NEW"
+		doc.vehicle_no = "NEW"
+		doc.delivery_trip = "NEW-TRIP"
+		self.db.get_value.return_value = "SO"
+		return doc, previous
+
+	def test_logistics_only_save_preserves_mutex_without_reallocating(self):
+		for status, event in ((0, "before_validate"), (1, "before_update_after_submit")):
+			with self.subTest(status=status):
+				doc, previous = self._delivery_note_for_logistics_test(status)
+				with patch.object(split, "_validate_dn_allocation") as validate:
+					split.lock_order_references(doc, event)
+					validate.assert_not_called()
+				quoted_table = chr(96) + "tabSales Order" + chr(96)
+				self.db.sql.assert_called_with(f"SELECT name FROM {quoted_table} WHERE name = %s FOR UPDATE", "SO")
+
+	def test_logistics_update_cannot_hide_allocation_changes(self):
+		for field, value in (
+			("qty", 11), ("stock_qty", 11), ("conversion_factor", 2),
+			("so_detail", "OTHER"), ("against_sales_order", "OTHER-SO"),
+			("custom_so_delivery_schedule", "OTHER-SCHEDULE"),
+			("item_code", "OTHER-ITEM"), ("warehouse", "OTHER-WH"),
+			("uom", "Box"), ("delivery_date", "2026-11-07"),
+		):
+			with self.subTest(field=field):
+				doc, previous = self._delivery_note_for_logistics_test()
+				setattr(doc.items[0], field, value)
+				with patch.object(split, "_validate_dn_allocation") as validate:
+					split.lock_order_references(doc, "before_validate")
+					validate.assert_called_once_with(doc)
+
+	def test_logistics_update_cannot_bypass_submission(self):
+		doc, previous = self._delivery_note_for_logistics_test()
+		doc.docstatus = 1
+		with patch.object(split, "_validate_dn_allocation") as validate:
+			split.lock_order_references(doc, "before_validate")
+			validate.assert_called_once_with(doc)
+
+	def test_logistics_update_requires_existing_unchanged_rows(self):
+		for change in ("new", "missing_snapshot", "added_row", "removed_row", "workflow", "company"):
+			with self.subTest(change=change):
+				doc, previous = self._delivery_note_for_logistics_test()
+				if change == "new":
+					doc.is_new = lambda: True
+				elif change == "missing_snapshot":
+					doc.get_doc_before_save = lambda: None
+				elif change == "added_row":
+					row = deepcopy(doc.items[0])
+					row.name = "ROW2"
+					doc.items.append(row)
+				elif change == "removed_row":
+					doc.items.clear()
+				elif change == "workflow":
+					doc.workflow_state = "Draft"
+				else:
+					doc.company = "MC"
+				with patch.object(split, "_validate_dn_allocation") as validate:
+					split.lock_order_references(doc, "before_validate")
+					validate.assert_called_once_with(doc)
+
+	def test_non_logistics_save_keeps_existing_allocation_validation(self):
+		doc, previous = self._delivery_note_for_logistics_test()
+		for field in ("driver", "driver_name", "vehicle_no", "delivery_trip", "lr_no", "lr_date"):
+			setattr(doc, field, previous.get(field))
+		with patch.object(split, "_validate_dn_allocation") as validate:
+			split.lock_order_references(doc, "before_validate")
+			validate.assert_called_once_with(doc)
+
 	def test_waiting_so_save_rechecks_modified_after_lock(self):
 		self.so._original_modified = "old"
 		self.so.is_new = lambda: False
