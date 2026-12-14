@@ -49,6 +49,9 @@ def effective_physical_count(result):
 
 class CustomStockReconciliation(StockReconciliation):
     def validate(self):
+        if frappe.local.site == "erp.qcstyro.local" and not self.is_new():
+            from qcmc_logic.physical_count_v2_rollback_local import reject_archived
+            reject_archived(self.name)
         if self.get("custom_physical_count"):
             self.purpose = "Stock Reconciliation"
             self.prepare_for_recon_manual_rows()

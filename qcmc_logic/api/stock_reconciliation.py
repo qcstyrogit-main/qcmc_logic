@@ -163,6 +163,9 @@ class PhysicalCountNotOpen(frappe.ValidationError):
 
 
 def _reject_legacy_v2_count(doc):
+    if frappe.local.site == "erp.qcstyro.local":
+        from qcmc_logic.physical_count_v2_rollback_local import reject_archived
+        reject_archived(doc.name)
     from qcmc_logic import physical_count_reservation_v2 as registry
     if not registry._enabled():
         return
