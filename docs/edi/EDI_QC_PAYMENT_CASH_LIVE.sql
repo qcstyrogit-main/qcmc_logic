@@ -1,4 +1,4 @@
-CREATE PROCEDURE dbo.sp_EDI_PaymentEntryCash_Live @PaymentEntry varchar(140), @Post bit=0 AS
+ALTER PROCEDURE dbo.sp_EDI_PaymentEntryCash_Live @PaymentEntry varchar(140), @Post bit=0 AS
 BEGIN
 SET NOCOUNT ON; SET XACT_ABORT ON;
 IF @PaymentEntry IS NULL OR @PaymentEntry LIKE '%[^a-zA-Z0-9-]%' BEGIN RAISERROR('Invalid payment identity',16,1); RETURN; END;
@@ -60,7 +60,7 @@ IF @cm IS NULL OR EXISTS(SELECT 1 FROM dbo.tEDIReceivableDocumentMap WHERE Legac
 END ELSE IF EXISTS(SELECT 1 FROM dbo.tEDIReceivableDocumentMap WHERE SourceCompany=@co AND SourceDocType='LIVE:Payment Entry' AND SourceDocumentNo=@PaymentEntry AND LegacyDocType='CM') RAISERROR('Unexpected CM mapping.',16,1);
 IF EXISTS(SELECT 1 FROM dbo.tORHed WHERE cORNo=@or)
 BEGIN
-IF NOT EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='PaymentEntry_QC_LIVE' AND DocumentNo=@PaymentEntry AND Status='Synced' AND LastAction='INSERT' AND SyncedSnapshot=@or) OR (SELECT COUNT(*) FROM dbo.tORHed WHERE cORNo=@or AND cCustCode=@cust AND cSMCode=@sm AND cWhouse=@wh AND dORDate=@dt AND cstatus='ACTIVE' AND nevat=@cwt)<>1 OR (SELECT COUNT(*) FROM dbo.tORDet WHERE cORNo=@or)<>1 OR NOT EXISTS(SELECT 1 FROM dbo.tORDet WHERE cORNo=@or AND cCheckNo=@instrument AND cBankCode=@bank AND cType='C' AND nAmt=@amt AND nAppliedAmt=@amt AND dCheckDate=@dt) OR (SELECT COUNT(*) FROM dbo.tORDet2 WHERE cORNo=@or)<>CASE WHEN @discount>0 THEN 2 ELSE 1 END OR NOT EXISTS(SELECT 1 FROM dbo.tORDet2 WHERE cORNo=@or AND cCheckNo=@instrument AND cDocType='SI' AND cDocNo=@si AND dDocDate=@sidate AND nAmtApplied=@siapply AND nevat=@cwt AND nfob=0 AND ccustcode=@cust AND csmcode=@sm) RAISERROR('Tracked live receipt differs; review required.',16,1);
+IF NOT EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='PaymentEntry_QC_LIVE' AND DocumentNo=@PaymentEntry AND Status='Synced' AND LastAction='INSERT' AND SyncedSnapshot=@or) OR (SELECT COUNT(*) FROM dbo.tORHed WHERE cORNo=@or AND cCustCode=@cust AND cSMCode=@sm AND cWhouse=@wh AND dORDate=@dt AND cstatus='ACTIVE' AND nevat=0)<>1 OR (SELECT COUNT(*) FROM dbo.tORDet WHERE cORNo=@or)<>1 OR NOT EXISTS(SELECT 1 FROM dbo.tORDet WHERE cORNo=@or AND cCheckNo=@instrument AND cBankCode=@bank AND cType='C' AND nAmt=@amt AND nAppliedAmt=@amt AND dCheckDate=@dt) OR (SELECT COUNT(*) FROM dbo.tORDet2 WHERE cORNo=@or)<>CASE WHEN @discount>0 THEN 2 ELSE 1 END OR NOT EXISTS(SELECT 1 FROM dbo.tORDet2 WHERE cORNo=@or AND cCheckNo=@instrument AND cDocType='SI' AND cDocNo=@si AND dDocDate=@sidate AND nAmtApplied=@siapply AND nevat=@cwt AND nfob=0 AND ccustcode=@cust AND csmcode=@sm) RAISERROR('Tracked live receipt differs; review required.',16,1);
 IF @discount>0 AND (NOT EXISTS(SELECT 1 FROM dbo.tDMCMHed WHERE cMemoNo=@cm AND cMemoType='CM' AND cCustCode=@cust AND cSMCode=@sm AND cstatus='ACTIVE' AND nTotalAmt=@discount AND nAmtPaid=@discount AND nPDCamt=0) OR (SELECT COUNT(*) FROM dbo.tDMCMDet WHERE cMemoNo=@cm)<>1 OR NOT EXISTS(SELECT 1 FROM dbo.tDMCMDet WHERE cMemoNo=@cm AND cAcctCode=@cmacct AND nAmt=@discount) OR NOT EXISTS(SELECT 1 FROM dbo.tORDet2 WHERE cORNo=@or AND cCheckNo=@instrument AND cDocType='CM' AND cDocNo=@cm AND nAmtApplied=-@discount AND nevat=0) OR EXISTS(SELECT 1 FROM dbo.tDMCMDet2 WHERE cMemoNo=@cm) OR EXISTS(SELECT 1 FROM dbo.tORDet2 WHERE cDocType='CM' AND cDocNo=@cm AND cORNo<>@or)) RAISERROR('Tracked live discount differs.',16,1);
 COMMIT; SELECT 'SKIP' EDIAction,@or LegacyOR,@cm LegacyCM; RETURN;
 END;
@@ -73,7 +73,7 @@ INSERT dbo.tDMCMHed(cMemoNo,dMemoDate,cMemoType,cCustCode,cSMCode,cRemarks,cAcct
 INSERT dbo.tDMCMDet(cMemoNo,cAcctCode,cAcctName,nAmt) VALUES(@cm,@cmacct,@cmname,@discount);
 IF NOT EXISTS(SELECT 1 FROM dbo.tDMCMHed WHERE cMemoNo=@cm AND nTotalAmt=@discount AND nAmtPaid=0) RAISERROR('Native memo total mismatch.',16,1);
 END;
-INSERT dbo.tORHed(cORNo,dORDate,cCustCode,cSMCode,cWhouse,cuserid,dentry,cstatus,nevat,cremarks) VALUES(@or,@dt,@cust,@sm,@wh,'EDI',@created,'ACTIVE',@cwt,'ERPNext EDI cash');
+INSERT dbo.tORHed(cORNo,dORDate,cCustCode,cSMCode,cWhouse,cuserid,dentry,cstatus,nevat,cremarks) VALUES(@or,@dt,@cust,@sm,@wh,'EDI',@created,'ACTIVE',0,'ERPNext EDI cash');
 INSERT dbo.tORDet(cORNo,cCheckNo,cBankCode,dCheckDate,nAmt,nAppliedAmt,cType,cadvance) VALUES(@or,@instrument,@bank,@dt,@amt,0,'C','');
 INSERT dbo.tORDet2(cORNo,cCheckNo,cDocType,cDocNo,dDocDate,nDocBalance,nAmtApplied,nevat,nnetamt,ccustcode,csmcode,nfob,dApplied,cAppBy) VALUES(@or,@instrument,'SI',@si,@sidate,@balance,@siapply,@cwt,@siapply,@cust,@sm,0,@dt,'EDI');
 IF @discount>0 INSERT dbo.tORDet2(cORNo,cCheckNo,cDocType,cDocNo,dDocDate,nDocBalance,nAmtApplied,nevat,nnetamt,ccustcode,csmcode,nfob,dApplied,cAppBy) VALUES(@or,@instrument,'CM',@cm,@dt,@discount,-@discount,0,@discount,@cust,@sm,0,@dt,'EDI');

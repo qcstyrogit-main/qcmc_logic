@@ -49,6 +49,9 @@ def effective_physical_count(result):
 
 class CustomStockReconciliation(StockReconciliation):
     def validate(self):
+        if frappe.local.site == "erp.qcstyro.local" and not self.is_new():
+            from qcmc_logic.physical_count_v2_rollback_local import reject_archived
+            reject_archived(self.name)
         if self.get("custom_physical_count"):
             self.purpose = "Stock Reconciliation"
             self.prepare_for_recon_manual_rows()
@@ -349,16 +352,13 @@ class CustomStockReconciliation(StockReconciliation):
         rebuilt_rows = unrelated_rows
         for key in sorted(effective_totals):
             item_code, warehouse, batch_no, serial_no, uom = key
-            bin_balance = frappe.db.get_value(
-                "Bin",
-                {"item_code": item_code, "warehouse": warehouse},
-                ["actual_qty", "valuation_rate"],
-                as_dict=True,
-            ) or {}
-            valuation_rate = flt(bin_balance.get("valuation_rate"))
+            from qcmc_logic.api.stock_reconciliation import _warehouse_ledger_balance
+
+            ledger_balance = _warehouse_ledger_balance(item_code, warehouse)
+            valuation_rate = flt(ledger_balance.get("valuation_rate"))
             row = existing_by_key.get((item_code, warehouse, batch_no, serial_no, uom))
             values = row.as_dict() if row else {}
-            current_warehouse_quantity = flt(bin_balance.get("actual_qty"))
+            current_warehouse_quantity = flt(ledger_balance.get("qty_after_transaction"))
             # Physical Count is the authoritative reconciliation quantity.
             # Locations and Inventory Tags are already aggregated into effective_totals.
             target_quantity = effective_totals[key]
@@ -466,8 +466,14 @@ class CustomStockReconciliation(StockReconciliation):
     def before_submit(self):
         if not self.get("custom_physical_count"):
             return
+        from qcmc_logic.physical_count_close_rehearsal_v2 import authorized
+        if authorized(self,"before_submit"):
+            self.difference_amount=0
+            return
         from qcmc_logic.api.stock_reconciliation import post_pending_pcount_adjustments
+        from qcmc_logic.physical_count_movement_guard_v2 import guard_document
 
+        guard_document(self, "before_submit")
         post_pending_pcount_adjustments(self)
         self.rebuild_physical_count_summary()
         self.difference_amount = 0

@@ -540,7 +540,20 @@ def create_source_stock_entry(docname):
         except Exception:
             pass
 
-        # Create SLEs (this updates Bin and inserts Stock Ledger Entries)
+        # Check the header destination before the source issue, then check
+        # the actual routed warehouse again at receiving.
+        from qcmc_logic.physical_count_movement_guard_v2 import guard_ledger_rows,guard_warehouse_transfer_identity
+        from qcmc_logic.physical_count_tracked_publication_v2 import schema_ready
+        from qcmc_logic.physical_count_reservation_v2 import _lock_warehouse
+        issued={(r.warehouse,r.item_code,None) for r in sl_entries}
+        receiving={(doc.target_warehouse,r.item_code,None) for r in sl_entries if doc.target_warehouse}
+        if schema_ready():
+            for warehouse in sorted({w for w,_,_ in issued|receiving}):_lock_warehouse(warehouse)
+        guard_ledger_rows(sl_entries)
+        # Do not reserve a destination before it is physically received.
+        # The target posting function independently checks the actual routed
+        # warehouse if a putaway rule changes the final destination.
+        guard_warehouse_transfer_identity(issued|receiving)
         make_sl_entries(sl_entries, allow_negative_stock=True)
 
         frappe.msgprint(f"✅ Source Stock Ledger Entries created for Warehouse Transfer {doc.name}")
@@ -623,6 +636,10 @@ def create_target_stock_entry(docname):
             pass
 
         # Create SLEs (this updates Bin and inserts Stock Ledger Entries)
+        from qcmc_logic.physical_count_movement_guard_v2 import guard_ledger_rows
+        guard_ledger_rows(sl_entries)
+        from qcmc_logic.physical_count_movement_guard_v2 import guard_warehouse_transfer_identity
+        guard_warehouse_transfer_identity({(r.warehouse,r.item_code,None) for r in sl_entries})
         make_sl_entries(sl_entries, allow_negative_stock=True)
 
         frappe.msgprint(f"✅ Target Stock Ledger Entries created for Warehouse Transfer {doc.name}")

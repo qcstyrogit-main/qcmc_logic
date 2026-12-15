@@ -1,4 +1,4 @@
-CREATE PROCEDURE dbo.sp_EDI_RunLiveQueue @MaxDispatch int=20,@Post bit=0 AS
+ALTER PROCEDURE dbo.sp_EDI_RunLiveQueue @MaxDispatch int=20,@Post bit=0 AS
 BEGIN
 SET NOCOUNT ON;
 IF DB_NAME()<>'ARISMC' OR @Post IS NULL OR @MaxDispatch IS NULL OR @MaxDispatch NOT BETWEEN 1 AND 100 OR @@TRANCOUNT<>0 BEGIN RAISERROR('Invalid queue runner arguments.',16,1); RETURN; END;
@@ -41,7 +41,6 @@ WHILE @@FETCH_STATUS=0 BEGIN
  SET @integration=CASE @typ WHEN 'SO' THEN 'SalesOrder_MC_LIVE' WHEN 'DR' THEN 'DeliveryNote_MC_LIVE' WHEN 'SI' THEN 'SalesInvoice_MC_LIVE' WHEN 'CM' THEN 'CreditMemo_MC_LIVE' WHEN 'SR' THEN 'SalesReturn_MC_LIVE' WHEN 'DM' THEN 'DebitMemo_MC_LIVE' WHEN 'OR' THEN CASE @mode WHEN 'Cash' THEN 'PaymentEntry_MC_LIVE' WHEN 'Cheque' THEN 'PaymentEntryCheque_MC_LIVE' END END;
  IF NOT EXISTS(SELECT 1 FROM dbo.tEDISettings WHERE IntegrationName=@batch AND Enabled=1 AND PilotOrder IS NULL) BREAK;
  IF @integration IS NULL OR @typ NOT IN ('SO','DR','SI','CM','SR','DM','OR') OR @ds NOT IN (1,2) OR (@ds=1 AND @typ='OR' AND ISNULL(@mode,'') NOT IN ('Cash','Cheque')) BEGIN SET @outcome='REVIEW'; SET @msg='Writer not approved for durable queue dispatch.'; END
- ELSE IF @typ='DM' AND @ds=1 BEGIN SET @outcome='REVIEW'; SET @msg='MC debit memo explicit result not deployed.'; END
  ELSE IF NOT EXISTS(SELECT 1 FROM dbo.tEDISettings WHERE IntegrationName=@integration AND Enabled=1) BEGIN SET @outcome='RETRY'; SET @msg='Writer setting disabled.'; END
  ELSE BEGIN
  BEGIN TRY
@@ -58,7 +57,11 @@ WHILE @@FETCH_STATUS=0 BEGIN
  EXEC @result=dbo.sp_EDI_CreateReceipt_Live @PaymentEntry=@doc,@Post=1;
  END;
  ELSE RAISERROR('Writer not approved.',16,1);
- IF @result=10 AND EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName=@integration AND DocumentNo=@doc AND Status='Synced' AND ((@ds=2 AND LastAction='CANCEL') OR (@ds=1 AND LastAction IN ('INSERT','UPDATE')))) SET @outcome='DONE';
+ IF @ds=1 AND @typ IN ('CM','SR') AND @result=10 BEGIN
+  EXEC @result=dbo.sp_EDI_SyncCreditApplications_Live @CreditNote=@doc,@Post=1;
+ END;
+ IF @result=10 AND EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName=@integration AND DocumentNo=@doc AND Status='Synced' AND ((@ds=2 AND LastAction='CANCEL') OR (@ds=1 AND LastAction IN ('INSERT','UPDATE')))) AND (@ds=2 OR @typ NOT IN ('CM','SR') OR EXISTS(SELECT 1 FROM dbo.tEDITransaction WHERE IntegrationName='CreditApplications_MC_LIVE' AND DocumentNo=@doc AND Status='Synced' AND LastAction IN ('UPDATE','SKIP'))) SET @outcome='DONE';
+ ELSE IF @typ='OR' AND @ds=1 AND @result=21 BEGIN SET @outcome='REVIEW'; SET @msg='WAIT_DM'; END
  ELSE BEGIN SET @outcome='REVIEW'; SET @msg='Current invocation did not confirm success; inspect writer result.'; END;
  END TRY BEGIN CATCH IF XACT_STATE()<>0 ROLLBACK; SET @outcome='RETRY'; SET @msg=ERROR_MESSAGE(); END CATCH;
  END;

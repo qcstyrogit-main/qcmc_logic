@@ -605,7 +605,43 @@ def lock_order_references(doc, method=None):
 		if str(modified) != str(doc._original_modified):
 			frappe.throw(_("The Sales Order changed. Reload it before saving."), frappe.TimestampMismatchError)
 	if doc.doctype == "Delivery Note" and method != "before_cancel" and not doc.get("is_return"):
-		_validate_dn_allocation(doc)
+		if not _is_unchanged_dn_logistics_update(doc, method):
+			_validate_dn_allocation(doc)
+
+
+def _is_unchanged_dn_logistics_update(doc, method):
+	"""A trip assignment does not create or change an existing allocation.
+
+	Frappe loads the persisted before-save document with a row lock. Never
+	exempt an insert, a lifecycle transition, or a changed allocation.
+	The caller retains the Sales Order mutex for both kinds of saves.
+	"""
+	if method not in ("before_validate", "before_update_after_submit") or doc.is_new():
+		return False
+	previous = doc.get_doc_before_save()
+	if not previous or doc.get("docstatus") not in (0, 1):
+		return False
+	for field in ("docstatus", "is_return", "company", "customer", "workflow_state"):
+		if doc.get(field) != previous.get(field):
+			return False
+	logistics_fields = ("driver", "driver_name", "vehicle_no", "delivery_trip", "lr_no", "lr_date")
+	if not any(str(doc.get(field) or "") != str(previous.get(field) or "") for field in logistics_fields):
+		return False
+
+	# Compare per-row identities and quantities, not only aggregate totals:
+	# an equal-quantity reassignment must still pass the normal guard.
+	link_fields = (
+		"name", "against_sales_order", "so_detail", "custom_so_delivery_schedule",
+		"item_code", "warehouse", "uom", "stock_uom", "delivery_date",
+	)
+	numeric_fields = ("qty", "stock_qty", "conversion_factor")
+	def allocation_signature(note):
+		return sorted(
+			tuple(str(row.get(field) or "") for field in link_fields)
+			+ tuple(flt(row.get(field)) for field in numeric_fields)
+			for row in note.items
+		)
+	return allocation_signature(doc) == allocation_signature(previous)
 
 
 def _validate_dn_allocation(doc):

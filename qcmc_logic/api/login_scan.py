@@ -309,7 +309,7 @@ def login(username, password, device_id=None, device_name=None):
             "success": True,
             "message": "Login successful",
             "sid": frappe.session.sid,
-            "csrf_token": frappe.session.data.csrf_token,
+            "csrf_token": frappe.sessions.get_csrf_token(),
             "mobile_token": token_result.mobile_token,
             "user": {
                 "name": user_id,
@@ -357,7 +357,7 @@ def resume_session(mobile_token=None, device_id=None, device_name=None):
         return {
             "success": True,
             "sid": frappe.session.sid,
-            "csrf_token": frappe.session.data.csrf_token,
+            "csrf_token": frappe.sessions.get_csrf_token(),
             "user": user,
             "user_details": _user_details(user),
             "mobile_token": token_result.mobile_token,

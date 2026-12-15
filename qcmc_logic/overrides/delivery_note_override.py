@@ -93,15 +93,21 @@ class CustomDeliveryNote(DeliveryNote):
             validate_delivery_pick_list_ready(self)
         allocation.prepare_return(self)
         allocation.sync_allocations(self, require_complete=True)
+        from qcmc_logic.physical_count_delivery_v2 import prepare
+        prepare(self)
 
     def on_submit(self):
         super().on_submit()
         allocation.submit_allocations(self)
+        from qcmc_logic.physical_count_delivery_v2 import finish
+        finish(self)
 
     def before_cancel(self):
         from qcmc_logic.warehouse_capacity import lock_warehouses
         lock_warehouses([row.warehouse for row in self.items + (self.get('packed_items') or [])]
                         + [a.warehouse for a in allocation.linked_allocations(self.name)])
+        from qcmc_logic.physical_count_delivery_v2 import guard_cancel
+        guard_cancel(self)
         super().before_cancel()
 
     def on_cancel(self):

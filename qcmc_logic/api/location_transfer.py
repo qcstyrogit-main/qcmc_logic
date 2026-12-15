@@ -102,6 +102,15 @@ def _serial_list(value):
 
 
 def _source_balance(item, warehouse, location, batch_no="", serials=None):
+	from qcmc_logic.physical_count_tracked_operational_v2 import read as read_tracked,locations as tracked_locations
+	tracked=read_tracked(item.name,warehouse)
+	if tracked is not None:
+		if tracked["serial_required"]:
+			if not serials or len(serials)!=len(set(serials)):
+				raise ValueError("Exact distinct serial identities required")
+			return sum((tracked_locations(tracked,batch_no,s).get(location.name,Decimal(0)) for s in serials),Decimal(0))
+		if tracked["batch_required"] and not batch_no:raise ValueError("Exact batch required")
+		return tracked_locations(tracked,batch_no).get(location.name,Decimal(0))
 	dimensions = {"location": location.name}
 	if serials:
 		return sum(

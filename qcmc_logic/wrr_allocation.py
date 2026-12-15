@@ -188,6 +188,60 @@ def sync_allocations(doc, require_complete=False):
     return result
 
 
+def _tracked_receipt_rows(doc):
+    """Only publication-covered stock rows, with warehouse locks held."""
+    from qcmc_logic.physical_count_tracked_operational_v2 import covered
+    rows=[r for r in doc.get("items") or [] if r.item_code and r.warehouse]
+    scopes={(r.warehouse,r.item_code) for r in rows}
+    published={(w,i) for w,i in sorted(scopes) if covered(w,i)}
+    return [r for r in rows if (r.warehouse,r.item_code) in published]
+
+
+def validate_tracked_receipt_plan(doc):
+    rows=_tracked_receipt_rows(doc)
+    if not rows:return
+    # The controller before_submit runs before registered document hooks.
+    # Preserve the historical cutoff denial ahead of the allocation checks.
+    from qcmc_logic.physical_count_movement_guard_v2 import _check_cutoff,_posting_timestamp
+    _check_cutoff({(r.warehouse,r.item_code,None) for r in rows},_posting_timestamp(doc))
+    plans=defaultdict(list)
+    for allocation in linked_allocations(doc.name):
+        for row in allocation.locations:
+            plans[(allocation.warehouse,row.source_row)].append(row)
+    if doc.get("is_return"):
+        from qcmc_logic.physical_count_commercial_return_v2 import prepare
+        doc.flags.pcv2_commercial_return=prepare(doc,rows,plans)
+        return
+    for item in rows:
+        matches=plans[(item.warehouse,item.name)]
+        if not uses_allocation(doc) or not doc.get("apply_putaway_rule") or not matches or any(
+            not r.suggested_location or r.status!="PENDING_VERIFICATION" or r.item_code!=item.item_code
+            or r.stock_uom!=item.stock_uom or flt(r.suggested_qty)<=0
+            for r in matches
+        ) or abs(sum(flt(r.suggested_qty) for r in matches)-_stock_quantity(item))>EPSILON:
+            frappe.throw(_("Published tracked receipt requires complete exact-source Storage Allocation."))
+
+
+def validate_tracked_receipt_cancellation(doc):
+    rows=_tracked_receipt_rows(doc)
+    if not rows:return
+    from qcmc_logic.physical_count_movement_guard_v2 import _check_cutoff,_posting_timestamp
+    _check_cutoff({(r.warehouse,r.item_code,None) for r in rows},_posting_timestamp(doc))
+    from qcmc_logic.physical_count_commercial_reversal_v2 import prepare
+    doc.flags.pcv2_commercial_reversal=prepare(doc,rows)
+
+
+def verify_tracked_receipt(doc):
+    # The native receipt and managed allocation share the outer transaction.
+    # Recheck actual identity attribution, frozen history and ledger evidence
+    # before allowing it to commit; never infer a split from a proposed rule.
+    from qcmc_logic.physical_count_tracked_operational_v2 import read
+    for warehouse,item in sorted({(r.warehouse,r.item_code) for r in _tracked_receipt_rows(doc)}):
+        try:read(item,warehouse)
+        except ValueError as exc:
+            frappe.throw(_("Published tracked receipt evidence cannot be verified: {0}").format(str(exc)))
+
+
 def submit_allocations(doc):
     if not uses_allocation(doc):
         return

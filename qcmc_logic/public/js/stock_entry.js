@@ -768,3 +768,172 @@ frappe.ui.form.on('Stock Entry', {
     apply_putaway_rule: qcmc_logic.stock_entry.configure_storage_allocation,
     after_save: qcmc_logic.stock_entry.configure_storage_allocation,
 });
+ 
+// Read-only legacy MRP reference selection. The existing Data fields retain
+// their values; no stock items, quantities or Work Orders are generated here.
+(() => {
+    const supported = ["Material Transfer for Manufacture", "Material Receipt", "Manufacture"];
+    function context(frm) {
+        const doc = frm.doc;
+        const target = doc.stock_entry_type === "Manufacture";
+        const parent = target ? doc.to_warehouse : doc.from_warehouse;
+        const children = (doc.items || []).filter(row => !target || !row.is_scrap_item)
+            .map(row => target ? row.t_warehouse : row.s_warehouse).filter(Boolean);
+        // Actual row warehouses matter; include header default only when rows have no warehouses.
+        return {
+            company: doc.company,
+            entry_type: doc.stock_entry_type,
+            warehouses: [...new Set(children.length ? children : (parent ? [parent] : []))].sort(),
+        };
+    }
+    function safe(value) {
+        return String(value ?? "").replace(/[<>&"']/g, " ").split(String.fromCharCode(13)).join(" ").split(String.fromCharCode(10)).join(" ");
+    }
+    function open_lookup(frm, pc) {
+        if (frm.doc.docstatus !== 0 || !supported.includes(frm.doc.stock_entry_type)) return;
+        const ctx = context(frm);
+        if (!ctx.company) return frappe.msgprint(__("Select a company first."));
+        const jo = frm.doc.custom_legacy_jo || "";
+        const form = frm.doc.custom_legacy_pc_form || "";
+        const manufacture = ctx.entry_type === "Manufacture";
+        const posting_date = frm.doc.posting_date;
+        if (manufacture && !posting_date) return frappe.msgprint(__("Select a posting date first."));
+        if (manufacture && !pc) return open_lookup(frm, true);
+        const signature = JSON.stringify([ctx, jo, form, posting_date, frm.doc.name]);
+        const columns = pc
+            ? [["pc", "PC Form"], ["jo", "Job Order"], ["item", "Item"], ["description", "Description"], ["machine", "Machine"], ["date", "Date"], ["shift", "Shift"], ["location", "Location"]]
+            : manufacture ? [["jo", "Job Order"], ["item", "Item"], ["description", "Description"], ["machine", "Machine"]] : [["jo", "Job Order"], ["source", "Source"], ["item", "Item"], ["description", "Description"], ["machine", "Machine"], ["qty", "Qty"], ["status", "Status"], ["date", "Date"]];
+        let results = [], selected = -1, busy = false, page = 0, lastSearch = null;
+        const dialog = new frappe.ui.Dialog({
+            title: pc ? __("Select Legacy PC Form") : __("Select Legacy Job Order"),
+            size: "extra-large",
+            fields: [
+                {fieldname: "search", fieldtype: "Data", label: pc ? __("PC Form prefix") : __("Job Order number or prefix"), default: pc ? "" : manufacture ? "" : jo, hidden: manufacture && !pc ? 1 : 0},
+                {fieldtype: "Column Break"},
+                {fieldname: "company_context", fieldtype: "Data", label: __("Company"), default: ctx.company, read_only: 1},
+                {fieldtype: "Column Break"},
+                {fieldname: "warehouse_context", fieldtype: "Data", label: manufacture ? __("Posting Date / PC Form") : __("Warehouse"), default: manufacture ? posting_date + (pc ? "" : " / " + form) : ctx.warehouses.join(", "), read_only: 1},
+                {fieldtype: "Section Break"},
+                {fieldname: "run_search", fieldtype: "Button", label: __("Search legacy MRP"), click: () => { page = 0; run(); }},
+                {fieldname: "more", fieldtype: "Button", label: __("More"), click: () => { if (!busy) { page += 1; run(true); } }},
+                {fieldname: "records", fieldtype: "HTML"}
+            ],
+            primary_action_label: __("Use selected reference"),
+            primary_action() {
+                if (busy || selected < 0 || !results[selected]) return frappe.msgprint(__("Select one record first."));
+                const row = results[selected];
+                if (signature !== JSON.stringify([context(frm), frm.doc.custom_legacy_jo || "", frm.doc.custom_legacy_pc_form || "", frm.doc.posting_date, frm.doc.name]) || frm.doc.docstatus !== 0) {
+                    return frappe.msgprint(__("Stock Entry context changed. Close and reopen the search."));
+                }
+                if (!pc && new Set(results.filter(r => r.jo === row.jo).map(r => r.source)).size !== 1) return frappe.msgprint(__("This Job Order number is ambiguous. Contact MIS."));
+                if (pc) {
+                    if (!row.jo || !row.pc) return frappe.msgprint(__("The selected row has no Job Order or PC Form. Reload the server and search again."));
+                    frm.set_value({"custom_legacy_pc_form": row.pc, "custom_legacy_jo": row.jo}).then(() => dialog.hide());
+                    return;
+                }
+                else {
+                    
+                    frm.set_value("custom_legacy_jo", row.jo);
+                }
+                dialog.hide();
+            }
+        });
+        function render(message) {
+            const host = dialog.fields_dict.records.wrapper;
+            host.replaceChildren();
+            const container = document.createElement("div");
+            container.style.cssText = "max-height:340px;overflow:auto;border:1px solid var(--border-color);border-radius:6px";
+            const table = document.createElement("table");
+            table.className = "table table-bordered table-hover";
+            table.style.marginBottom = "0";
+            const head = table.createTHead().insertRow();
+            for (const label of ["", ...columns.map(c => c[1])]) {
+                const cell = document.createElement("th");
+                cell.textContent = __(label);
+                cell.style.cssText = "position:sticky;top:0;background:var(--subtle-fg);white-space:nowrap";
+                head.appendChild(cell);
+            }
+            const body = table.createTBody();
+            results.forEach((record, idx) => {
+                const tr = body.insertRow();
+                tr.style.cursor = "pointer";
+                const radio = document.createElement("input");
+                radio.type = "radio";
+                radio.name = "qcmc-legacy-record";
+                radio.setAttribute("aria-label", String(record[pc ? "pc" : "jo"]));
+                tr.insertCell().appendChild(radio);
+                for (const [key] of columns) tr.insertCell().textContent = String(record[key] ?? "");
+                tr.addEventListener("click", () => { selected = idx; radio.checked = true; });
+                radio.addEventListener("change", () => { selected = idx; });
+            });
+            if (!results.length) {
+                const cell = body.insertRow().insertCell();
+                cell.colSpan = columns.length + 1;
+                cell.textContent = message;
+                cell.style.cssText = "text-align:center;padding:24px";
+            }
+            container.appendChild(table);
+            host.appendChild(container);
+            const count = document.createElement("div");
+            count.className = "text-muted small";
+            count.style.marginTop = "8px";
+            count.textContent = results.length ? String(results.length) + " " + __("matching records. Refine the prefix if necessary.") : "";
+            host.appendChild(count);
+        }
+        async function run(append = false) {
+            if (busy) return;
+            const search = String(dialog.get_value("search") || "").trim();
+            if (!append || search !== lastSearch) { page = 0; append = false; }
+            lastSearch = search;
+            busy = true;
+            selected = -1;
+            if (!append) results = [];
+            render(__("Reading legacy MRP..."));
+            try {
+                const response = await frappe.call({
+                    method: "qcmc_logic.integrations.legacy_stock_reference." + (pc ? "search_pc_forms" : "search_job_orders"),
+                    args: {...ctx, search, page, ...(manufacture ? {posting_date} : {}), ...(!pc && manufacture ? {pc: form} : {})},
+                    type: "POST", freeze: true, freeze_message: __("Reading legacy MRP...")
+                });
+                const incoming = Array.isArray(response.message) ? response.message : [];
+                results = append ? results.concat(incoming) : incoming;
+                dialog.set_df_property("more", "hidden", incoming.length < 50 ? 1 : 0);
+                render(__("No matching legacy records."));
+            } catch (error) {
+                if (append) page = Math.max(0, page - 1);
+                else results = [];
+                render(__("Legacy lookup failed. Check company and warehouse or contact MIS."));
+            } finally { busy = false; }
+        }
+        dialog.show();
+        render(__("Reading legacy MRP..."));
+        run();
+    }
+    function configure_legacy_buttons(frm) {
+        const enabled = frm.doc.docstatus === 0 && supported.includes(frm.doc.stock_entry_type);
+        for (const [fieldname, pc] of [["custom_legacy_jo", false], ["custom_legacy_pc_form", true]]) {
+            const field = frm.fields_dict[fieldname];
+            if (!field) continue;
+            const wrapper = field.wrapper;
+            if (!wrapper) continue;
+            wrapper.querySelectorAll(".qcmc-legacy-search").forEach(el => el.remove());
+            if (!enabled || (pc && frm.doc.stock_entry_type !== "Manufacture")) continue;
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "btn btn-xs btn-default qcmc-legacy-search";
+            button.textContent = pc ? __("Find Legacy PC Form") : __("Find Legacy JO");
+            button.style.marginTop = "4px";
+            button.addEventListener("click", () => open_lookup(frm, pc));
+            wrapper.appendChild(button);
+        }
+    }
+    frappe.ui.form.on("Stock Entry", {
+        refresh: configure_legacy_buttons,
+        stock_entry_type: configure_legacy_buttons,
+        onload_post_render: configure_legacy_buttons
+    });
+})();
+
+
+
+
