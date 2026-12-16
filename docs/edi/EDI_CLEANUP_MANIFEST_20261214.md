@@ -1,55 +1,55 @@
 # EDI pre-production cleanup — 2026-12-14
 
-Scope: sales-to-collection EDI only, ARIS/ARISMC. No procedure drops or SQL Agent changes authorized by this inventory. Retain historical evidence reversibly outside active directory; do not delete tracked/untracked history without backup. Do not alter other developers' inventory/manufacturing/WTS EDI.
+Scope: sales-to-collection EDI only, ARIS/ARISMC. Historical inventory; approved retirement subsequently completed. Retain historical evidence reversibly outside active directory; do not delete tracked/untracked history without backup. Do not alter other developers' inventory/manufacturing/WTS EDI.
 
-## Active file allowlist (proposed)
+## Active file allowlist (historical; canonical allocator files added later)
 - AGENTS.md
 - EDI_ACCEPTANCE_TESTS.md
 - EDI_CURRENT_STATE.md
 - EDI_DECISIONS.md
-- EDI_MC_CANCEL_DOCUMENT_LIVE.sql
-- EDI_MC_CREDIT_APPLICATION_SYNC_LIVE.sql
-- EDI_MC_CREDIT_MEMO_LIVE.sql
-- EDI_MC_DEBIT_MEMO_LIVE.sql
-- EDI_MC_DELIVERY_NOTE_LIVE.sql
-- EDI_MC_FG_WAREHOUSE_RESOLVER.sql
-- EDI_MC_LIVE_CREDIT_APPLICATION_PREVIEW.sql
-- EDI_MC_LIVE_DETAIL_RECONCILE.sql
-- EDI_MC_LIVE_QUEUE_INTAKE.sql
-- EDI_MC_LIVE_QUEUE_PREVIEW.sql
-- EDI_MC_LIVE_QUEUE_RUN.sql
-- EDI_MC_LIVE_RECONCILE_WINDOW.sql
-- EDI_MC_LIVE_RETRY_REVIEW.sql
-- EDI_MC_OR_APPLICATION_SYNC.sql
-- EDI_MC_PAYMENT_CASH_LIVE.sql
-- EDI_MC_PAYMENT_CHEQUE_LIVE.sql
-- EDI_MC_PAYMENT_REFERENCE_PREVIEW.sql
-- EDI_MC_RECEIPT_CREATE_LIVE.sql
-- EDI_MC_SALES_INVOICE_LIVE.sql
-- EDI_MC_SALES_ORDER_LIVE.sql
-- EDI_MC_SALES_RETURN_LIVE.sql
+- EDI_EG_MC_CANCEL_DOCUMENT_LIVE.sql
+- EDI_EG_MC_CREDIT_APPLICATION_SYNC_LIVE.sql
+- EDI_EG_MC_CREDIT_MEMO_LIVE.sql
+- EDI_EG_MC_DEBIT_MEMO_LIVE.sql
+- EDI_EG_MC_DELIVERY_NOTE_LIVE.sql
+- EDI_EG_MC_FG_WAREHOUSE_RESOLVER.sql
+- EDI_EG_MC_LIVE_CREDIT_APPLICATION_PREVIEW.sql
+- EDI_EG_MC_LIVE_DETAIL_RECONCILE.sql
+- EDI_EG_MC_LIVE_QUEUE_INTAKE.sql
+- EDI_EG_MC_LIVE_QUEUE_PREVIEW.sql
+- EDI_EG_MC_LIVE_QUEUE_RUN.sql
+- EDI_EG_MC_LIVE_RECONCILE_WINDOW.sql
+- EDI_EG_MC_LIVE_RETRY_REVIEW.sql
+- EDI_EG_MC_OR_APPLICATION_SYNC.sql
+- EDI_EG_MC_PAYMENT_CASH_LIVE.sql
+- EDI_EG_MC_PAYMENT_CHEQUE_LIVE.sql
+- EDI_EG_MC_PAYMENT_REFERENCE_PREVIEW.sql
+- EDI_EG_MC_RECEIPT_CREATE_LIVE.sql
+- EDI_EG_MC_SALES_INVOICE_LIVE.sql
+- EDI_EG_MC_SALES_ORDER_LIVE.sql
+- EDI_EG_MC_SALES_RETURN_LIVE.sql
 - EDI_PROVINCIAL_WAREHOUSE_MAPPING.md
-- EDI_QC_CANCEL_DOCUMENT_LIVE.sql
-- EDI_QC_CREDIT_APPLICATION_SYNC_LIVE.sql
-- EDI_QC_CREDIT_MEMO_LIVE.sql
-- EDI_QC_DEBIT_MEMO_LIVE.sql
-- EDI_QC_DELIVERY_NOTE_LIVE.sql
-- EDI_QC_FG_WAREHOUSE_RESOLVER.sql
-- EDI_QC_LIVE_CREDIT_APPLICATION_PREVIEW.sql
-- EDI_QC_LIVE_DETAIL_RECONCILE.sql
-- EDI_QC_LIVE_QUEUE_INTAKE.sql
-- EDI_QC_LIVE_QUEUE_PREVIEW.sql
-- EDI_QC_LIVE_QUEUE_RUN.sql
-- EDI_QC_LIVE_RECONCILE_WINDOW.sql
-- EDI_QC_LIVE_RETRY_REVIEW.sql
-- EDI_QC_OR_APPLICATION_SYNC.sql
-- EDI_QC_PAYMENT_CASH_LIVE.sql
-- EDI_QC_PAYMENT_CHEQUE_LIVE.sql
-- EDI_QC_PAYMENT_REFERENCE_PREVIEW.sql
-- EDI_QC_RECEIPT_CREATE_LIVE.sql
-- EDI_QC_SALES_INVOICE_LIVE.sql
-- EDI_QC_SALES_ORDER_LIVE.sql
-- EDI_QC_SALES_RETURN_LIVE.sql
+- EDI_EG_QC_CANCEL_DOCUMENT_LIVE.sql
+- EDI_EG_QC_CREDIT_APPLICATION_SYNC_LIVE.sql
+- EDI_EG_QC_CREDIT_MEMO_LIVE.sql
+- EDI_EG_QC_DEBIT_MEMO_LIVE.sql
+- EDI_EG_QC_DELIVERY_NOTE_LIVE.sql
+- EDI_EG_QC_FG_WAREHOUSE_RESOLVER.sql
+- EDI_EG_QC_LIVE_CREDIT_APPLICATION_PREVIEW.sql
+- EDI_EG_QC_LIVE_DETAIL_RECONCILE.sql
+- EDI_EG_QC_LIVE_QUEUE_INTAKE.sql
+- EDI_EG_QC_LIVE_QUEUE_PREVIEW.sql
+- EDI_EG_QC_LIVE_QUEUE_RUN.sql
+- EDI_EG_QC_LIVE_RECONCILE_WINDOW.sql
+- EDI_EG_QC_LIVE_RETRY_REVIEW.sql
+- EDI_EG_QC_OR_APPLICATION_SYNC.sql
+- EDI_EG_QC_PAYMENT_CASH_LIVE.sql
+- EDI_EG_QC_PAYMENT_CHEQUE_LIVE.sql
+- EDI_EG_QC_PAYMENT_REFERENCE_PREVIEW.sql
+- EDI_EG_QC_RECEIPT_CREATE_LIVE.sql
+- EDI_EG_QC_SALES_INVOICE_LIVE.sql
+- EDI_EG_QC_SALES_ORDER_LIVE.sql
+- EDI_EG_QC_SALES_RETURN_LIVE.sql
 - EDI_REQUIREMENTS.md
 - EDI_SQL_AGENT_DISABLED_JOB.sql
 - EDI_SQL_INVENTORY.md
@@ -179,4 +179,4 @@ Scope: sales-to-collection EDI only, ARIS/ARISMC. No procedure drops or SQL Agen
 - EDI_SR_DECIMAL_REGRESSION_20261212.md
 - EDI_TRANSFER_EXECUTION_CHECKLIST.md
 
-Before moving: verify external references, back up originals and installed procedure definitions (including number allocator and setup scripts), preserve regression fixtures outside active deployment set. Existing disabled QC staging job references SalesOrder_Batch; remove/repoint only with approved cleanup. Keep native readiness R01–R03. No positive native posting claimed.
+Completed: 122 historical files archived, eight original docs backed up, 107 recovery definitions exported and retired, 44 retained procedures verified, old QC staging job removed. User confirmed all 371 archive files preserved outside the repository at /home/qcmc_admin/edi_backups/edi_archive_20261214/. R01–R03 remain release gates. No positive native posting claimed.

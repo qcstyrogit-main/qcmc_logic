@@ -1,4 +1,40 @@
 [
+{
+  "doctype": "Property Setter",
+  "doc_type": "BOM Item",
+  "doctype_or_field": "DocField",
+  "field_name": "qty",
+  "name": "BOM Item-qty-precision",
+  "property": "precision",
+  "property_type": "Select",
+  "value": "6",
+  "docstatus": 0,
+  "is_system_generated": 0
+},
+{
+  "doctype": "Property Setter",
+  "doc_type": "BOM Item",
+  "doctype_or_field": "DocField",
+  "field_name": "stock_qty",
+  "name": "BOM Item-stock_qty-precision",
+  "property": "precision",
+  "property_type": "Select",
+  "value": "6",
+  "docstatus": 0,
+  "is_system_generated": 0
+},
+{
+  "doctype": "Property Setter",
+  "doc_type": "Work Order Item",
+  "doctype_or_field": "DocField",
+  "field_name": "required_qty",
+  "name": "Work Order Item-required_qty-precision",
+  "property": "precision",
+  "property_type": "Select",
+  "value": "6",
+  "docstatus": 0,
+  "is_system_generated": 0
+},
  {
   "default_value": null,
   "doc_type": "ATC",

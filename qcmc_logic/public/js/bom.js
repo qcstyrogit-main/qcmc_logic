@@ -42,6 +42,10 @@ frappe.ui.form.on("BOM", {
 		apply_operation_times(frm);
 	},
 
+	custom_cutter_soph(frm) {
+		apply_operation_times(frm);
+	},
+
 	custom_standard_weight_grams(frm) {
 		schedule_roll_required_kg_recalculation(frm);
 	},
@@ -121,6 +125,10 @@ function apply_operation_times(frm, soph) {
 function get_operation_soph(frm, operation, soph) {
 	if (is_packing_operation(operation)) {
 		return flt(frm.doc.custom_pack_soph) || soph;
+	}
+
+	if (String(operation.operation || "").trim().toLowerCase() === "cutting") {
+		return flt(frm.doc.custom_cutter_soph) || soph;
 	}
 
 	return soph;
