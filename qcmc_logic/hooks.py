@@ -622,7 +622,7 @@ after_migrate = [
 # include js, css files in header of desk.html
 # app_include_css = "/assets/qcmc_logic/css/qcmc_logic.css"
 app_include_js = [
-    "/assets/qcmc_logic/js/smart_login.js?v=10",
+    "/assets/qcmc_logic/js/smart_login.js?v=12",
     "/assets/qcmc_logic/js/desk_presence.js",
     "/assets/qcmc_logic/js/transaction_cancellation.js?v=3",
     "/assets/qcmc_logic/js/process_card_workbench_cache.js?v=20261110-2",
@@ -649,8 +649,8 @@ app_include_js = [
 
 # include js, css files in header of web template
 # web_include_css = "/assets/qcmc_logic/css/qcmc_logic.css"
-web_include_js = ["/assets/qcmc_logic/js/smart_login.js?v=10"]
-web_include_css = ["/assets/qcmc_logic/js/smart_login.css?v=11"]
+web_include_js = ["/assets/qcmc_logic/js/smart_login.js?v=12"]
+web_include_css = ["/assets/qcmc_logic/js/smart_login.css?v=12"]
 
 # include custom scss in every website theme (without file extension ".scss")
 # website_theme_scss = "qcmc_logic/public/scss/website"

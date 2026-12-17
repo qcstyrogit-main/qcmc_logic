@@ -1,6 +1,6 @@
 (() => {
 "use strict";
-if(location.origin!=="http://erp.qcstyro.local:8000"||window.__qcmcSmartLoginLoaded)return;
+if(!["http:","https:"].includes(location.protocol)||window.__qcmcSmartLoginLoaded)return;
 if(!["/login","/forgot_password","/app","/desk"].some(p=>location.pathname===p||location.pathname.startsWith(p+"/")))return;
 window.__qcmcSmartLoginLoaded=true;
 const K="qcmc.smart-login.profiles.v1", P="qcmc.smart-login.pending.v1", MAX=12, TTL=90*86400000;
@@ -102,6 +102,16 @@ document.body.classList.add("sl-active","sl-recovery");
 const run=()=>{const route=location.pathname.endsWith("/")?location.pathname.slice(0,-1):location.pathname;if(route==="/login")login();else if(route==="/forgot_password")forgot();else desk();};
 const authRoute=location.pathname.endsWith("/")?location.pathname.slice(0,-1):location.pathname;
 const authReady=authRoute==="/login"?document.querySelector(".custom-login-page #login-form"):authRoute==="/forgot_password"?document.querySelector(".custom-forgot-page #reset-form"):null;
-if(authReady||document.readyState!=="loading")run();
-else document.addEventListener("DOMContentLoaded",run,{once:true});
+function start(){
+    if(authReady||document.readyState!=="loading")run();
+    else document.addEventListener("DOMContentLoaded",run,{once:true});
+}
+async function activate(){
+    if(document.querySelector('meta[name="qcmc-smart-login"][content="enabled"]')){start();return;}
+    try{
+        const res=await fetch("/api/method/qcmc_logic.api.smart_login.feature_status",{credentials:"same-origin",cache:"no-store",headers:{"Accept":"application/json"}});
+        if(res.ok&&(await res.json()).message===true)start();
+    }catch{}
+}
+activate();
 })();

@@ -114,15 +114,15 @@ body.sl-active{--sl-ink:#152b49;--sl-muted:#64748b;--sl-blue:#173d83;--sl-line:#
    The delayed reveal is a CSS-only fail-open safeguard. */
 @keyframes sl-legacy-reveal{to{visibility:visible}}
 @media(scripting:enabled){
-  body[data-path="login"]:not(.sl-active):has(.custom-login-page),
-  body[data-path="forgot_password"]:not(.sl-active):has(.custom-forgot-page){
+  html:has(head meta[name="qcmc-smart-login"][content="enabled"]) body[data-path="login"]:not(.sl-active):has(.custom-login-page),
+  html:has(head meta[name="qcmc-smart-login"][content="enabled"]) body[data-path="forgot_password"]:not(.sl-active):has(.custom-forgot-page){
     background:#edf2f8!important;
     transition:none!important;
   }
-  body[data-path="login"]:not(.sl-active) #page-login:has(.custom-login-page),
-  body[data-path="forgot_password"]:not(.sl-active) #page-forgot_password:has(.custom-forgot-page),
-  body[data-path="login"]:not(.sl-active):has(.custom-login-page) .custom-footer,
-  body[data-path="forgot_password"]:not(.sl-active):has(.custom-forgot-page) .custom-footer{
+  html:has(head meta[name="qcmc-smart-login"][content="enabled"]) body[data-path="login"]:not(.sl-active) #page-login:has(.custom-login-page),
+  html:has(head meta[name="qcmc-smart-login"][content="enabled"]) body[data-path="forgot_password"]:not(.sl-active) #page-forgot_password:has(.custom-forgot-page),
+  html:has(head meta[name="qcmc-smart-login"][content="enabled"]) body[data-path="login"]:not(.sl-active):has(.custom-login-page) .custom-footer,
+  html:has(head meta[name="qcmc-smart-login"][content="enabled"]) body[data-path="forgot_password"]:not(.sl-active):has(.custom-forgot-page) .custom-footer{
     visibility:hidden;
     animation:sl-legacy-reveal 0s linear 1000ms forwards;
   }

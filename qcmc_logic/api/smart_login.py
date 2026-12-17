@@ -1,10 +1,17 @@
 """Return only the authenticated user's own saved-profile metadata."""
 import frappe
+from qcmc_logic.smart_login_config import smart_login_enabled
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def feature_status():
+    """Expose only the enable flag for the current site, no user information."""
+    return smart_login_enabled()
 
 
 @frappe.whitelist(methods=["GET"])
 def current_profile():
-    if frappe.local.site != "erp.qcstyro.local":
+    if not smart_login_enabled():
         frappe.throw("Not available", frappe.PermissionError)
     user = frappe.session.user
     if not user or user == "Guest":
