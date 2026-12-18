@@ -1674,6 +1674,29 @@ def move_draft_delivery_note(doc, destination_date, remarks=None):
 	return {"saved": True, "delivery_note": doc.name, "delivery_date": str(date)}
 
 
+def _is_provincial_local_release(doc):
+	"""Only exact approved LOCAL SO item links qualify for provincial release."""
+	if doc.is_return or not doc.items:
+		return False
+	for row in doc.items:
+		if not row.warehouse or not row.against_sales_order or not row.so_detail:
+			return False
+		warehouse = frappe.db.get_value("Warehouse", row.warehouse,
+			["company", "custom_is_province", "is_group", "disabled"], as_dict=True)
+		order = frappe.db.get_value("Sales Order", row.against_sales_order,
+			["company", "customer", "docstatus", "custom_so_type", "status"], as_dict=True)
+		item = frappe.db.get_value("Sales Order Item", row.so_detail,
+			["parent", "item_code", "warehouse"], as_dict=True)
+		if (not warehouse or warehouse.company != doc.company or not warehouse.custom_is_province
+			or warehouse.is_group or warehouse.disabled or not order or order.docstatus != 1
+			or order.custom_so_type != "LOCAL" or order.company != doc.company
+			or order.customer != doc.customer or order.status in ("Closed", "Completed", "Cancelled", "On Hold")
+			or not item or item.parent != row.against_sales_order
+			or item.item_code != row.item_code or item.warehouse != row.warehouse):
+			return False
+	return True
+
+
 def validate_delivery_note_item(doc, method=None):
 	"""Validate schedule allocations from both the standard form and workbench."""
 	previous_doc = getattr(doc, "_doc_before_save", None)
@@ -1689,7 +1712,16 @@ def validate_delivery_note_item(doc, method=None):
 		and doc.get("workflow_state") == "To Deliver and Bill"):
 		from qcmc_logic.api.delivery_printing_service import _validate_v2_release_transition
 
-		_validate_v2_release_transition(doc)
+		# Provincial LOCAL deliveries use the native workflow and warehouse permissions,
+		# not the Head Office printing/scheduling release gate.
+		if _is_provincial_local_release(doc):
+			from qcmc_logic.customs.delivery_dr_number import require_dr_number
+			from qcmc_logic.api.delivery_printing_service import _validate_warehouse_access
+			require_dr_number(doc)
+			for row in doc.items:
+				_validate_warehouse_access(row.warehouse, require_transact=True)
+		else:
+			_validate_v2_release_transition(doc)
 	current_by_schedule = {}
 	for row in doc.items:
 		schedule_name = row.get(DN_SCHEDULE_FIELD)

@@ -12,7 +12,105 @@ from qcmc_logic.customs.territory_access_permissions import (
 
 #comment ako dito
 class CustomPaymentEntry(PaymentEntry):
+    def _validate_collection_receipt_ownership(self, action="save"):
+        fields = ("custom_collection_receipt", "custom_collection_instrument_key")
+        current = tuple(self.get(field) or "" for field in fields)
+        previous = (("", "") if self.is_new() else tuple(
+            value or "" for value in (frappe.db.get_value(
+                "Payment Entry", self.name, list(fields)) or ("", ""))
+        )) if all(frappe.get_meta("Payment Entry").has_field(field) for field in fields) else ("", "")
+        if not any(current) and not any(previous):
+            return
+        if (action == "save" and all(current) and current == previous
+                and self._is_collection_receipt_reconciliation()):
+            return
+        context = frappe.flags.get("_collection_receipt_posting" if action == "save"
+                                   else "_collection_receipt_cancelling")
+        if (not all(current) or (any(previous) and current != previous)
+                or not context or context.get("payment") is not self
+                or context.get("receipt") != current[0]
+                or context.get("instrument_key") != current[1]):
+            frappe.throw(_("Manage grouped Payment Entries through their Collection Receipt."))
+
+    def _is_collection_receipt_reconciliation(self):
+        """Permit only native reconciliation of unused grouped customer receipts."""
+        if not (self.docstatus == 1
+                and self.payment_type == "Receive" and self.party_type == "Customer"
+                and self.flags.get("ignore_reposting_on_reconciliation")
+                and self.flags.get("ignore_validate_update_after_submit")
+                and frappe.flags.get("ignore_party_validation")):
+            return False
+        old = self.get_doc_before_save()
+        if not old or old.docstatus != 1 or old.book_advance_payments_in_separate_party_account:
+            return False
+        receipt = frappe.get_doc("Collection Receipt", old.custom_collection_receipt)
+        receipt.check_permission("read")
+        if (receipt.docstatus != 1
+                or receipt.company != old.company or receipt.customer != old.party
+                or not any(row.instrument_key == old.custom_collection_instrument_key
+                    and row.payment_entry == old.name for row in receipt.instruments)):
+            return False
+        if not frappe.has_permission("Payment Reconciliation", "write"):
+            return False
+        self.validate_payment_type_role_access()
+        self.validate_customer_territory_access()
+        # Native reconciliation may update allocation totals but not the cash,
+        # ownership, party, bank or original accounting instruments.
+        immutable = (
+            "company", "party_type", "party", "payment_type", "paid_from", "paid_to",
+            "paid_amount", "received_amount", "base_paid_amount", "base_received_amount",
+            "source_exchange_rate", "target_exchange_rate", "mode_of_payment",
+            "reference_no", "reference_date", "bank", "bank_account", "posting_date",
+            "custom_ref_doc", "book_advance_payments_in_separate_party_account",
+        )
+        if any(self.get(field) != old.get(field) for field in immutable):
+            return False
+        def allocations(payment):
+            result = defaultdict(float)
+            for row in payment.references:
+                amount = flt(row.allocated_amount, 2)
+                if amount:
+                    if row.reference_doctype != "Sales Invoice" or amount < 0:
+                        return None
+                    result[row.reference_name] += amount
+            return {key: flt(value, 2) for key, value in result.items()}
+        before, after = allocations(old), allocations(self)
+        if before is None or after is None:
+            return False
+        if any(after.get(name) != amount for name, amount in before.items()):
+            return False
+        original = defaultdict(float)
+        for row in receipt.references:
+            if row.instrument_key == old.custom_collection_instrument_key:
+                original[row.reference_name] += flt(row.allocated_amount, 2)
+        if any(before.get(name) != flt(amount, 2) for name, amount in original.items()):
+            return False
+        # The native reconciliation routine only adds references. Do not let
+        # this exception change the receipt's other accounting child tables.
+        for table in ("taxes", "deductions", "custom_underpayment_breakdown"):
+            fields = [field.fieldname for field in frappe.get_meta(
+                self.meta.get_field(table).options).fields] if self.meta.has_field(table) else []
+            if not fields:
+                continue
+            if [[row.get(field) for field in fields] for row in self.get(table) or []] != [
+                    [row.get(field) for field in fields] for row in old.get(table) or []]:
+                return False
+        added = {name: amount for name, amount in after.items() if name not in before}
+        if not added or flt(sum(added.values()), 2) > flt(old.unallocated_amount, 2):
+            return False
+        if flt(old.unallocated_amount - sum(added.values()), 2) != flt(self.unallocated_amount, 2):
+            return False
+        for name, amount in added.items():
+            invoice = frappe.get_doc("Sales Invoice", name)
+            invoice.check_permission("read")
+            if (invoice.docstatus != 1 or invoice.company != old.company
+                    or invoice.customer != old.party or invoice.debit_to != old.paid_from
+                    or amount > flt(invoice.outstanding_amount, 2)):
+                return False
+        return True
+
     def validate(self):
+        self._validate_collection_receipt_ownership()
         self.apply_payment_type_role_default()
         super().validate()
         self.apply_intercompany_collection_party_account()
@@ -81,11 +179,25 @@ class CustomPaymentEntry(PaymentEntry):
                 )
             )
 
+    def before_cancel(self):
+        self._validate_collection_receipt_ownership("cancel")
+        parent_method = getattr(super(), "before_cancel", None)
+        if parent_method:
+            parent_method()
+
+    def before_update_after_submit(self):
+        self._validate_collection_receipt_ownership()
+        parent_method = getattr(super(), "before_update_after_submit", None)
+        if parent_method:
+            parent_method()
+
     def on_cancel(self):
         self.cleanup_intercompany_collection_links(delete=False)
         super().on_cancel()
 
     def on_trash(self):
+        if self.get("custom_collection_receipt") or self.get("custom_collection_instrument_key"):
+            frappe.throw(_("Grouped Payment Entries cannot be deleted independently."))
         self.cleanup_intercompany_collection_links(delete=True)
         self.clear_intercompany_collection_reference_links()
         _delete_voucher_ledger_rows(self.doctype, self.name)
@@ -385,6 +497,18 @@ class CustomPaymentEntry(PaymentEntry):
             allocated_amount = flt(row.allocated_amount, precision)
             outstanding_amount = flt(row.outstanding_amount, precision)
             underpayment_amount = flt(outstanding_amount - allocated_amount, precision)
+
+            # Only a server-owned receipt posting transaction can supply future
+            # allocations. Bind the context to this exact in-memory PE instance.
+            # Never accept this information from document fields or RPC arguments.
+            context = frappe.flags.get("_collection_receipt_posting")
+            if context and context.get("payment") is self:
+                future = flt(context.get("future_allocations", {}).get(row.reference_name), precision)
+                # Classify only the residual after all instruments in this receipt.
+                # Standalone Payment Entries retain their original calculation.
+                underpayment_amount = max(
+                    0, flt(outstanding_amount - allocated_amount - future, precision)
+                )
 
             if allocated_amount <= 0 or underpayment_amount <= 0:
                 continue

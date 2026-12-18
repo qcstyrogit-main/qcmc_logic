@@ -1173,9 +1173,9 @@ def get_material_request_transfer_items(material_request):
     if mr.material_request_type != "Material Transfer":
         frappe.throw(f"Material Request {material_request} must be a Material Transfer request.")
 
-    if mr.get("custom_replenishment_history") and mr.get("status")=="Stopped":
-        frappe.throw(f"Reorder Management Material Request {material_request} is closed.")
-    item_fields = ["name", "item_code", "item_name", "stock_uom", "qty", "warehouse"]
+    if mr.status in ("Cancelled", "Stopped", "Closed"):
+        frappe.throw(f"Material Request {material_request} is closed or cancelled.")
+    item_fields = ["name", "item_code", "item_name", "stock_uom", "qty", "stock_qty", "ordered_qty", "warehouse"]
     if _has_field("Material Request Item", "from_warehouse"):
         item_fields.append("from_warehouse")
 
@@ -1249,7 +1249,7 @@ def _validate_transfer_picker_context(transfer_type, source_warehouse, target_wa
             frappe.throw("Intercompany Warehouse Transfer requires warehouses from different companies.")
         if source_warehouse_type != target_warehouse_type:
             frappe.throw("Intercompany Warehouse Transfer requires source and target warehouses with the same warehouse type.")
-        if (source_is_province or target_is_province) and not (
+        if source_is_province and target_is_province and not (
             _is_same_location_provincial_transfer(source_warehouse, target_warehouse)
         ):
             frappe.throw(
@@ -1287,6 +1287,154 @@ def _validate_material_request_source_warehouse(source_warehouse):
                 frappe.bold(source_warehouse)
             )
         )
+
+
+@frappe.whitelist()
+def get_provincial_sales_order_supply_items(sales_order):
+    """Return undelivered Sales Order demand eligible for provincial plant supply."""
+    so = frappe.get_doc("Sales Order", sales_order)
+    so.check_permission("read")
+    if so.docstatus != 1 or so.status in ("Closed", "Cancelled"):
+        frappe.throw("Select an open, submitted Sales Order.")
+    target_warehouse = _get_sales_order_provincial_warehouse(so)
+    if not target_warehouse or not _get_warehouse_is_province(target_warehouse):
+        frappe.throw("The customer must have an assigned provincial warehouse for this company.")
+
+    allowed = set(get_user_allowed_warehouses(frappe.session.user, require_transact=True))
+    if frappe.session.user != "Administrator" and target_warehouse not in allowed:
+        frappe.throw("You are not allowed to transact for this provincial branch warehouse.")
+
+    rows = []
+    for item in so.items:
+        if flt(item.qty) - flt(item.delivered_qty) <= 0:
+            continue
+        already_requested = frappe.db.sql(
+            """
+            select coalesce(sum(mri.stock_qty), 0)
+            from `tabMaterial Request Item` mri
+            inner join `tabMaterial Request` mr on mr.name = mri.parent
+            where mr.docstatus < 2 and mr.status not in ('Cancelled', 'Stopped', 'Closed')
+                and mri.sales_order = %s and mri.sales_order_item = %s
+            """,
+            (so.name, item.name),
+        )[0][0]
+        stock_remaining = max(
+            0,
+            flt(item.stock_qty) - (flt(item.delivered_qty) * (flt(item.conversion_factor) or 1)),
+        )
+        outstanding = max(0, stock_remaining - flt(already_requested))
+        if outstanding:
+            rows.append({
+                "sales_order_item": item.name,
+                "item_code": item.item_code,
+                "item_name": item.item_name,
+                "uom": item.stock_uom,
+                "stock_qty": outstanding,
+                "warehouse": target_warehouse,
+            })
+
+    return {"target_warehouse": target_warehouse, "items": rows}
+
+
+def _get_customer_company_default_warehouse(customer, company):
+    from qcmc_logic.customs.customer_warehouse_defaults import get_customer_company_default_warehouse
+    return get_customer_company_default_warehouse(customer, company)
+
+
+def _get_sales_order_provincial_warehouse(sales_order):
+    """Use customer assignment first, then an explicit SO branch warehouse."""
+    target = _get_customer_company_default_warehouse(sales_order.customer, sales_order.company)
+    if target:
+        return target
+    explicit = {
+        warehouse for warehouse in (
+            sales_order.get("set_warehouse"),
+            *(row.get("warehouse") for row in sales_order.get("items") or []),
+        ) if warehouse
+    }
+    if len(explicit) != 1:
+        return None
+    target = next(iter(explicit))
+    if not _get_warehouse_is_province(target):
+        return None
+    return target
+
+
+@frappe.whitelist()
+def make_provincial_material_request_from_sales_order(sales_order, source_warehouse, items):
+    """Create an SO-linked Material Transfer request for explicitly selected quantities."""
+    if isinstance(items, str):
+        items = frappe.parse_json(items)
+    so = frappe.get_doc("Sales Order", sales_order)
+    so.check_permission("read")
+    if so.docstatus != 1 or so.status in ("Closed", "Cancelled"):
+        frappe.throw("Select an open, submitted Sales Order.")
+    target_warehouse = _get_sales_order_provincial_warehouse(so)
+    if not target_warehouse or not _get_warehouse_is_province(target_warehouse):
+        frappe.throw("The customer must have an assigned provincial warehouse for this company.")
+    _validate_source_warehouse_transact_access(source_warehouse)
+    _validate_material_request_source_warehouse(source_warehouse)
+    source_company = _get_warehouse_company(source_warehouse)
+    target_company = _get_warehouse_company(target_warehouse)
+    if not items:
+        frappe.throw("Select at least one Sales Order item and quantity.")
+
+    if source_warehouse == target_warehouse:
+        frappe.throw("Supplying and provincial warehouses must be different.")
+    source_values = _get_warehouse_values(source_warehouse, ["company", "warehouse_type", "custom_is_province", "custom_location"])
+    target_values = _get_warehouse_values(target_warehouse, ["company", "warehouse_type", "custom_is_province", "custom_location"])
+    if source_values.get("custom_is_province"):
+        frappe.throw("A provincial warehouse cannot serve as the supplying plant.")
+    if source_values.get("warehouse_type") != target_values.get("warehouse_type"):
+        frappe.throw("Supplying and provincial warehouses must have the same warehouse type.")
+    if (
+        source_company != target_company
+        and source_values.get("custom_is_province")
+        and target_values.get("custom_is_province")
+        and source_values.get("custom_location") != target_values.get("custom_location")
+    ):
+        frappe.throw("Intercompany provincial transfers require warehouses at the same location.")
+
+    eligible = {row["sales_order_item"]: row for row in get_provincial_sales_order_supply_items(sales_order)["items"]}
+    selected_by_item = {}
+    for selection in items:
+        if selection.get("sales_order_item") not in eligible:
+            frappe.throw(f"Sales Order Item {selection.get('sales_order_item')} is not eligible for supply.")
+        if flt(selection.get("qty")) <= 0:
+            frappe.throw("Requested quantities must be greater than zero.")
+        selected_by_item[selection.get("sales_order_item")] = (
+            selected_by_item.get(selection.get("sales_order_item"), 0) + flt(selection.get("qty"))
+        )
+    mr = frappe.new_doc("Material Request")
+    mr.company = so.company
+    mr.material_request_type = "Material Transfer"
+    mr.set_from_warehouse = source_warehouse
+    mr.set_warehouse = target_warehouse
+    for selection in items:
+        so_item_name = selection.get("sales_order_item")
+        source = eligible.get(so_item_name)
+        qty = flt(selection.get("qty"))
+        if not source or qty > flt(source["stock_qty"]):
+            frappe.throw(f"Invalid or excessive quantity for Sales Order Item {so_item_name}.")
+        so_item = next(row for row in so.items if row.name == so_item_name)
+        factor = flt(so_item.conversion_factor) or 1
+        if selected_by_item[so_item_name] > flt(source["stock_qty"]):
+            frappe.throw(f"Selected quantities exceed outstanding demand for Sales Order Item {so_item_name}.")
+        mr.append("items", {
+            "item_code": so_item.item_code,
+            "item_name": so_item.item_name,
+            "qty": qty / factor,
+            "uom": so_item.uom,
+            "stock_uom": so_item.stock_uom,
+            "conversion_factor": factor,
+            "warehouse": target_warehouse,
+            "from_warehouse": source_warehouse,
+            "sales_order": so.name,
+            "sales_order_item": so_item.name,
+            "schedule_date": so_item.delivery_date,
+        })
+    mr.insert()
+    return mr
 
 
 def _can_transact_from_warehouse(source_warehouse, user=None):
@@ -1339,7 +1487,7 @@ def get_possible_material_transfer_requests(transfer_type=None, source_warehouse
 
     possible = []
     for mr in requests:
-        if mr.get("custom_replenishment_history") and mr.get("status")=="Stopped":
+        if mr.status in ("Cancelled", "Stopped", "Closed"):
             continue
         source, target = _get_material_request_warehouses(mr.name)
         if source != source_warehouse:
@@ -1394,11 +1542,18 @@ def get_material_transfer_requests_for_warehouse_transfer(
             )
 
         for item in get_material_request_transfer_items(material_request):
+            precision = frappe.get_meta("Material Request Item").get_field("ordered_qty").precision or 3
+            remaining_qty = max(
+                0,
+                flt(item.stock_qty, precision) - flt(item.ordered_qty, precision),
+            )
+            if remaining_qty <= 0:
+                continue
             rows.append({
                 "item_code": item.item_code,
                 "item_name": item.item_name,
                 "uom": item.stock_uom,
-                "issued_qty": item.qty,
+                "issued_qty": remaining_qty,
                 "received_qty": 0,
                 "reference_doc": "",
                 "material_request": material_request,
@@ -1462,7 +1617,11 @@ def make_warehouse_transfer_from_material_request(source_name, target_doc=None):
                 f"Material Request {source_name} item {item.item_code} does not match the selected warehouses."
             )
 
-        remaining_qty = flt(item.qty or 0)
+        precision = frappe.get_meta("Material Request Item").get_field("ordered_qty").precision or 3
+        remaining_qty = max(
+            0,
+            flt(item.stock_qty, precision) - flt(item.ordered_qty, precision),
+        )
         if remaining_qty <= 0:
             continue
 

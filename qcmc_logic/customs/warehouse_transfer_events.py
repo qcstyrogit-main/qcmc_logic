@@ -131,6 +131,91 @@ def _validate_material_request_references(doc):
                 f"Material Request {material_request} target warehouse does not match this transfer."
             )
 
+    _validate_material_request_quantities(doc)
+
+
+def _validate_material_request_quantities(doc):
+    """Validate exact MR item links and ensure submitted transfers cannot over-serve them."""
+    transfer_rows = [
+        row for row in (doc.get("transfer_items") or [])
+        if _get_row_material_request(row) and flt(row.issued_qty) > 0
+    ]
+    if not transfer_rows:
+        return
+
+    grouped = {}
+    for row in transfer_rows:
+        mr_name = _get_row_material_request(row)
+        mr_item_name = row.get("material_request_item")
+        if mr_item_name:
+            mr_item = frappe.db.get_value(
+                "Material Request Item", mr_item_name,
+                ["parent", "item_code", "stock_qty", "ordered_qty"], as_dict=True,
+            )
+            if not mr_item or mr_item.parent != mr_name:
+                frappe.throw(
+                    f"Material Request Item {mr_item_name} does not belong to Material Request {mr_name}."
+                )
+            if mr_item.item_code != row.item_code:
+                frappe.throw(
+                    f"Item {row.item_code} does not match Material Request Item {mr_item_name}."
+                )
+            item_warehouses = frappe.db.get_value(
+                "Material Request Item", mr_item_name,
+                ["from_warehouse", "warehouse"], as_dict=True,
+            )
+            if item_warehouses.from_warehouse and item_warehouses.from_warehouse != doc.source_warehouse:
+                frappe.throw(f"Material Request Item {mr_item_name} source warehouse does not match this transfer.")
+            if item_warehouses.warehouse and item_warehouses.warehouse != doc.target_warehouse:
+                frappe.throw(f"Material Request Item {mr_item_name} target warehouse does not match this transfer.")
+            key = (mr_name, mr_item_name)
+            grouped.setdefault(key, {"row": mr_item, "qty": 0})["qty"] += flt(row.issued_qty)
+            continue
+
+        # Historical references may omit the child row. Resolve only a unique item match.
+        matches = frappe.get_all(
+            "Material Request Item",
+            filters={"parent": mr_name, "item_code": row.item_code},
+            fields=["name", "parent", "item_code", "stock_qty", "ordered_qty"],
+            limit_page_length=2,
+        )
+        if len(matches) != 1:
+            frappe.throw(
+                f"Warehouse Transfer row {row.idx} must reference an exact Material Request Item; "
+                "the historical reference is missing or ambiguous."
+            )
+        mr_item = matches[0]
+        key = (mr_name, mr_item.name)
+        grouped.setdefault(key, {"row": mr_item, "qty": 0})["qty"] += flt(row.issued_qty)
+
+    for (mr_name, mr_item_name), entry in grouped.items():
+        # Ordered Qty is recalculated on submission, so derive prior submitted
+        # issuance directly and lock the parent Material Request against races.
+        frappe.db.sql(
+            "select name from `tabMaterial Request` where name=%s for update", mr_name
+        )
+        prior = frappe.db.sql(
+            """
+            select coalesce(sum(wtd.issued_qty), 0)
+            from `tabWarehouse Transfer Details` wtd
+            inner join `tabWarehouse Transfer` wt on wt.name = wtd.parent
+            where wt.docstatus = 1
+                and wt.name != %(current)s
+                and ifnull(wt.transfer_status, '') in ('Transferred', 'Received')
+                and wtd.material_request = %(mr)s
+                and wtd.material_request_item = %(item)s
+            """,
+            {"current": doc.name or "", "mr": mr_name, "item": mr_item_name},
+        )[0][0]
+        limit = flt(entry["row"].stock_qty)
+        requested = flt(entry["qty"])
+        precision = frappe.get_meta("Material Request Item").get_field("ordered_qty").precision or 3
+        if flt(flt(prior) + requested, precision) > flt(limit, precision):
+            frappe.throw(
+                f"Warehouse Transfer would exceed the remaining quantity for Material Request Item "
+                f"{mr_item_name}. Remaining: {flt(max(0, limit - flt(prior)), precision)}."
+            )
+
 
 @frappe.whitelist()
 def get_transfer_action_state(warehouse_transfer):
@@ -235,13 +320,15 @@ def validate_transfer_type_rules(doc, method=None):
             frappe.throw("Intercompany Warehouse Transfer requires source and target warehouses from different companies.")
         if source_warehouse_type != target_warehouse_type:
             frappe.throw("Intercompany Warehouse Transfer requires source and target warehouses with the same warehouse type.")
-        if (source_is_province or target_is_province) and not (
-            _is_same_location_provincial_transfer(
-                doc.source_warehouse, doc.target_warehouse
-            )
+        if source_is_province and target_is_province and not (
+            _is_same_location_provincial_transfer(doc.source_warehouse, doc.target_warehouse)
+        ):
+            frappe.throw("Intercompany transfers between provincial warehouses require the same Location.")
+        if target_is_province and not source_is_province and not any(
+            _get_row_material_request(row) for row in (doc.get("transfer_items") or [])
         ):
             frappe.throw(
-                "Intercompany transfers between provincial warehouses require the same Location."
+                "A plant-to-provincial intercompany transfer must serve a submitted Material Transfer request."
             )
 
     elif doc.transfer_type == "Provincial Warehouse Transfer":
@@ -898,37 +985,63 @@ def update_material_request_progress(docname):
         if not mr_item_names:
             continue
 
-        transferred_by_item = frappe._dict(
-            frappe.db.sql(
-                """
-                select
-                    coalesce(wtd.material_request_item, mri.name) as material_request_item,
-                    sum(wtd.issued_qty) as transferred_qty
-                from `tabWarehouse Transfer Details` wtd
-                inner join `tabWarehouse Transfer` wt on wt.name = wtd.parent
-                left join `tabMaterial Request Item` mri
-                    on mri.parent = coalesce(wtd.material_request, wtd.reference_doc)
-                    and mri.item_code = wtd.item_code
-                where
-                    wt.docstatus = 1
-                    and ifnull(wt.transfer_status, '') in ('Transferred', 'Received')
-                    and (
-                        wtd.material_request = %(material_request)s
-                        or wtd.reference_doc = %(material_request)s
-                    )
-                    and coalesce(wtd.material_request_item, mri.name) in %(mr_item_names)s
-                group by coalesce(wtd.material_request_item, mri.name)
-                """,
-                {
-                    "material_request": material_request,
-                    "mr_item_names": tuple(mr_item_names),
-                },
-            )
+        transferred_by_item = frappe._dict()
+        received_by_item = frappe._dict()
+        # Aggregate exact links first. Legacy rows without child references are
+        # allocated only when the MR contains one row for that item code.
+        exact_rows = frappe.db.sql(
+            """
+            select wtd.material_request_item, sum(wtd.issued_qty) as issued_qty,
+                sum(case when wt.transfer_status = 'Received' then wtd.received_qty else 0 end) as received_qty
+            from `tabWarehouse Transfer Details` wtd
+            inner join `tabWarehouse Transfer` wt on wt.name = wtd.parent
+            where wt.docstatus = 1
+                and ifnull(wt.transfer_status, '') in ('Transferred', 'Received')
+                and (wtd.material_request = %(mr)s or wtd.reference_doc = %(mr)s)
+                and ifnull(wtd.material_request_item, '') != ''
+            group by wtd.material_request_item
+            """,
+            {"mr": material_request}, as_dict=True,
         )
+        valid_item_names = set(mr_item_names)
+        for row in exact_rows:
+            if row.material_request_item in valid_item_names:
+                transferred_by_item[row.material_request_item] = flt(row.issued_qty)
+                received_by_item[row.material_request_item] = flt(row.received_qty)
+
+        legacy_rows = frappe.db.sql(
+            """
+            select wtd.item_code, sum(wtd.issued_qty) as issued_qty,
+                sum(case when wt.transfer_status = 'Received' then wtd.received_qty else 0 end) as received_qty
+            from `tabWarehouse Transfer Details` wtd
+            inner join `tabWarehouse Transfer` wt on wt.name = wtd.parent
+            where wt.docstatus = 1
+                and ifnull(wt.transfer_status, '') in ('Transferred', 'Received')
+                and (wtd.material_request = %(mr)s or wtd.reference_doc = %(mr)s)
+                and ifnull(wtd.material_request_item, '') = ''
+            group by wtd.item_code
+            """,
+            {"mr": material_request}, as_dict=True,
+        )
+        for row in legacy_rows:
+            matches = [item for item in mr.items if item.item_code == row.item_code]
+            if len(matches) == 1:
+                transferred_by_item[matches[0].name] = flt(transferred_by_item.get(matches[0].name)) + flt(row.issued_qty)
+                received_by_item[matches[0].name] = flt(received_by_item.get(matches[0].name)) + flt(row.received_qty)
+            elif row.issued_qty or row.received_qty:
+                frappe.log_error(
+                    f"Ambiguous legacy Warehouse Transfer reference for {material_request}, item {row.item_code}; "
+                    "quantities were not assigned to Material Request rows.",
+                    "Ambiguous Material Request Transfer Reference",
+                )
 
         for item in mr.get("items") or []:
             qty = flt(transferred_by_item.get(item.name))
-            frappe.db.set_value("Material Request Item", item.name, "ordered_qty", qty)
+            received_qty = flt(received_by_item.get(item.name))
+            values = {"ordered_qty": qty}
+            if frappe.get_meta("Material Request Item").has_field("received_qty"):
+                values["received_qty"] = received_qty
+            frappe.db.set_value("Material Request Item", item.name, values)
 
         mr.reload()
         mr._update_percent_field(

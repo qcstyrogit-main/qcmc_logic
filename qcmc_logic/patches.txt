@@ -218,5 +218,6 @@ qcmc_logic.patches.create_weekly_production_plan_print_format
 qcmc_logic.patches.add_stock_entry_legacy_reference_fields
 qcmc_logic.patches.reorder_stock_entry_legacy_references
 qcmc_logic.patches.setup_bench_legacy_sql
+qcmc_logic.patches.add_collection_receipt_ownership
 
 

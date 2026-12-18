@@ -8,6 +8,9 @@ app_license = "mit"
 # Apps
 # ------------------
 doc_events = {
+    "Unreconcile Payment": {
+        "before_submit": "qcmc_logic.qcmc_logics.doctype.collection_receipt.collection_receipt.validate_grouped_unreconciliation",
+    },
     "System Settings": {"on_update": "qcmc_logic.customs.cancellation_workflow.ensure_active_workflows"},
     "Reorder Policy": {"validate": "qcmc_logic.dynamic_reorder_policy.validate_policy"},
     "Reorder Schedule Settings": {"validate": "qcmc_logic.dynamic_reorder_schedule.validate"},
@@ -312,6 +315,8 @@ after_request = [
 ]
 
 override_doctype_dashboards = {
+    "Sales Invoice": "qcmc_logic.sales_invoice_dashboard.get_data",
+    "Material Request": "qcmc_logic.material_request_dashboard.get_data",
     "Pick List": "qcmc_logic.pick_list_dashboard.get_data",
     "Delivery Note": "qcmc_logic.delivery_note_dashboard.get_data",
     "Warehouse Transfer": "qcmc_logic.warehouse_transfer_connections.get_data",

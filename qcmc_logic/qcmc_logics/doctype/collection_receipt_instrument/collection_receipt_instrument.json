@@ -1,0 +1,123 @@
+{
+  "doctype": "DocType",
+  "name": "Collection Receipt Instrument",
+  "module": "QCMC Logics",
+  "engine": "InnoDB",
+  "field_order": [
+    "instrument_key",
+    "mode_of_payment",
+    "bank",
+    "reference_no",
+    "reference_date",
+    "paid_amount",
+    "paid_to",
+    "bank_account",
+    "sales_taxes_and_charges_template",
+    "applied_amount",
+    "unallocated_amount",
+    "payment_entry"
+  ],
+  "fields": [
+    {
+      "fieldname": "instrument_key",
+      "label": "Instrument ID",
+      "fieldtype": "Data",
+      "reqd": 0,
+      "in_list_view": 0,
+      "hidden": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "mode_of_payment",
+      "label": "Payment Type",
+      "fieldtype": "Link",
+      "options": "Mode of Payment",
+      "reqd": 1,
+      "in_list_view": 1,
+      "columns": 2
+    },
+    {
+      "fieldname": "bank",
+      "label": "Bank Code",
+      "fieldtype": "Link",
+      "options": "Bank",
+      "columns": 2,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "reference_no",
+      "label": "Check Number",
+      "fieldtype": "Data",
+      "in_list_view": 1,
+      "columns": 2
+    },
+    {
+      "fieldname": "reference_date",
+      "label": "Check Date",
+      "fieldtype": "Date",
+      "columns": 2,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "paid_amount",
+      "label": "Amount",
+      "fieldtype": "Currency",
+      "precision": "2",
+      "reqd": 1,
+      "in_list_view": 1,
+      "columns": 2
+    },
+    {
+      "fieldname": "paid_to",
+      "label": "Receiving Account",
+      "fieldtype": "Link",
+      "options": "Account",
+      "reqd": 1,
+      "in_list_view": 0
+    },
+    {
+      "fieldname": "bank_account",
+      "fieldtype": "Link",
+      "options": "Bank Account",
+      "label": "Company Bank Account",
+      "in_list_view": 0
+    },
+    {
+      "fieldname": "sales_taxes_and_charges_template",
+      "label": "Taxes and Charges Template",
+      "fieldtype": "Link",
+      "options": "Sales Taxes and Charges Template",
+      "in_list_view": 0
+    },
+    {
+      "fieldname": "applied_amount",
+      "label": "Applied Amount",
+      "fieldtype": "Currency",
+      "precision": "2",
+      "read_only": 1,
+      "in_list_view": 0
+    },
+    {
+      "fieldname": "unallocated_amount",
+      "label": "Unallocated",
+      "fieldtype": "Currency",
+      "precision": "2",
+      "read_only": 1,
+      "in_list_view": 0
+    },
+    {
+      "fieldname": "payment_entry",
+      "label": "Generated Payment Entry",
+      "fieldtype": "Link",
+      "options": "Payment Entry",
+      "read_only": 1,
+      "no_copy": 1,
+      "in_list_view": 0
+    }
+  ],
+  "istable": 1,
+  "editable_grid": 1,
+  "is_submittable": 0,
+  "track_changes": 0,
+  "permissions": []
+}

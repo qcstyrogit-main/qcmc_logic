@@ -1,0 +1,193 @@
+{
+  "doctype": "DocType",
+  "name": "Collection Receipt",
+  "module": "QCMC Logics",
+  "engine": "InnoDB",
+  "field_order": [
+    "company",
+    "customer",
+    "posting_date",
+    "receipt_no",
+    "sales_person",
+    "branch",
+    "remarks",
+    "payment_section",
+    "instruments",
+    "reference_section",
+    "references",
+    "deduction_section",
+    "deductions",
+    "tax_section",
+    "taxes",
+    "underpayment_section",
+    "underpayment_breakdown",
+    "summary_section",
+    "total_received",
+    "total_allocated",
+    "total_deductions",
+    "total_taxes",
+    "amended_from"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "options": "Company",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "customer",
+      "label": "Customer",
+      "fieldtype": "Link",
+      "options": "Customer",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "posting_date",
+      "label": "Posting Date",
+      "fieldtype": "Date",
+      "reqd": 1,
+      "default": "Today"
+    },
+    {
+      "fieldname": "receipt_no",
+      "label": "OR / Receipt Reference",
+      "fieldtype": "Data",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "sales_person",
+      "label": "Salesman",
+      "fieldtype": "Link",
+      "options": "Sales Person"
+    },
+    {
+      "fieldname": "branch",
+      "label": "Branch / Location",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "remarks",
+      "label": "Remarks",
+      "fieldtype": "Small Text"
+    },
+    {
+      "fieldname": "payment_section",
+      "label": "Payment Details",
+      "fieldtype": "Section Break"
+    },
+    {
+      "fieldname": "instruments",
+      "label": "Payment Instruments",
+      "fieldtype": "Table",
+      "options": "Collection Receipt Instrument",
+      "reqd": 1
+    },
+    {
+      "fieldname": "reference_section",
+      "label": "Payment References",
+      "fieldtype": "Section Break"
+    },
+    {
+      "fieldname": "references",
+      "label": "Invoice Applications",
+      "fieldtype": "Table",
+      "options": "Collection Receipt Reference"
+    },
+    {
+      "fieldname": "deduction_section",
+      "label": "Deductions and Losses",
+      "fieldtype": "Section Break"
+    },
+    {
+      "fieldname": "deductions",
+      "label": "Deductions",
+      "fieldtype": "Table",
+      "options": "Collection Receipt Deduction"
+    },
+    {
+      "fieldname": "tax_section",
+      "label": "Taxes and Charges",
+      "fieldtype": "Section Break"
+    },
+    {
+      "fieldname": "taxes",
+      "label": "Taxes and Charges",
+      "fieldtype": "Table",
+      "options": "Collection Receipt Charge"
+    },
+    {
+      "fieldname": "underpayment_section",
+      "label": "Underpayment Breakdown",
+      "fieldtype": "Section Break"
+    },
+    {
+      "fieldname": "underpayment_breakdown",
+      "label": "Underpayment Breakdown",
+      "fieldtype": "Table",
+      "options": "Payment Entry Underpayment"
+    },
+    {
+      "fieldname": "summary_section",
+      "label": "Collection Summary",
+      "fieldtype": "Section Break"
+    },
+    {
+      "fieldname": "total_received",
+      "label": "Total Received",
+      "fieldtype": "Currency",
+      "precision": "2",
+      "read_only": 1
+    },
+    {
+      "fieldname": "total_allocated",
+      "label": "Total Invoice Allocation",
+      "fieldtype": "Currency",
+      "precision": "2",
+      "read_only": 1
+    },
+    {
+      "fieldname": "total_deductions",
+      "label": "Total Deductions",
+      "fieldtype": "Currency",
+      "precision": "2",
+      "read_only": 1
+    },
+    {
+      "fieldname": "total_taxes",
+      "label": "Total Taxes and Charges",
+      "fieldtype": "Currency",
+      "precision": "2",
+      "read_only": 1
+    },
+    {
+      "fieldname": "amended_from",
+      "label": "Amended From",
+      "fieldtype": "Link",
+      "options": "Collection Receipt",
+      "read_only": 1,
+      "no_copy": 1
+    }
+  ],
+  "istable": 0,
+  "editable_grid": 0,
+  "is_submittable": 1,
+  "track_changes": 1,
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 1,
+      "create": 1,
+      "delete": 1,
+      "submit": 1,
+      "cancel": 1,
+      "amend": 1
+    }
+  ],
+  "autoname": "format:CR-{YYYY}-{#####}"
+}

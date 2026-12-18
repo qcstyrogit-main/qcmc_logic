@@ -1,0 +1,54 @@
+{
+  "doctype": "DocType",
+  "name": "Collection Receipt Deduction",
+  "module": "QCMC Logics",
+  "engine": "InnoDB",
+  "field_order": [
+    "instrument_key",
+    "account",
+    "cost_center",
+    "amount",
+    "description"
+  ],
+  "fields": [
+    {
+      "fieldname": "instrument_key",
+      "label": "Check Number",
+      "fieldtype": "Data",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "account",
+      "label": "Account",
+      "fieldtype": "Link",
+      "options": "Account",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "cost_center",
+      "label": "Cost Center",
+      "fieldtype": "Link",
+      "options": "Cost Center"
+    },
+    {
+      "fieldname": "amount",
+      "label": "Amount",
+      "fieldtype": "Currency",
+      "precision": "2",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "description",
+      "label": "Description",
+      "fieldtype": "Small Text"
+    }
+  ],
+  "istable": 1,
+  "editable_grid": 1,
+  "is_submittable": 0,
+  "track_changes": 0,
+  "permissions": []
+}

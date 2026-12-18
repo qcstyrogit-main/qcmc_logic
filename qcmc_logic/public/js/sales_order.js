@@ -8,6 +8,11 @@ frappe.ui.form.on("Sales Order", {
 		set_shipping_address_query(frm);
 		set_customer_account_manager(frm, false);
 		refresh_delivery_schedule_buttons(frm);
+		if (frm.doc.docstatus === 1 && !["Closed", "Cancelled"].includes(frm.doc.status)) {
+			frm.add_custom_button(__("Provincial Material Request"), () =>
+				qcmc_logic.sales_order.make_provincial_material_request(frm), __("Create")
+			);
+		}
 	},
 	items_add(frm) { refresh_delivery_schedule_buttons(frm); },
 	items_remove(frm) { refresh_delivery_schedule_buttons(frm); },
@@ -18,6 +23,66 @@ frappe.ui.form.on("Sales Order", {
 		set_customer_account_manager(frm, true);
 	},
 });
+
+frappe.provide("qcmc_logic.sales_order");
+
+qcmc_logic.sales_order.make_provincial_material_request = async function(frm) {
+	const data = await frappe.xcall("qcmc_logic.utils.get_provincial_sales_order_supply_items", {
+		sales_order: frm.doc.name,
+	});
+	if (!data.items?.length) {
+		frappe.msgprint(__("There is no outstanding unrequested quantity for this Sales Order."));
+		return;
+	}
+	const source_wh = await new Promise(resolve => {
+		let settled = false;
+		const finish = value => {
+			if (settled) return;
+			settled = true;
+			resolve(value);
+		};
+		const d = new frappe.ui.Dialog({
+			title: __("Request Plant Supply"),
+			fields: [{
+				fieldname: "source_warehouse", fieldtype: "Link", options: "Warehouse",
+				label: __("Supplying Warehouse"), reqd: 1,
+				get_query: () => ({query: "qcmc_logic.utils.get_material_request_source_warehouse_query", filters: {target_warehouse: data.target_warehouse}}),
+			}],
+			primary_action_label: __("Continue"),
+			primary_action(values) { finish(values.source_warehouse); d.hide(); },
+			onhide() { finish(null); },
+		});
+		d.show();
+	});
+	if (!source_wh) return;
+	const fields = data.items.map((row, idx) => ({
+		fieldname: `qty_${idx}`, fieldtype: "Float", label: `${row.item_code} · ${row.item_name} · ${row.uom}`,
+		default: row.stock_qty, description: `${__("Available to request")}: ${row.stock_qty}`,
+	}));
+	const quantities = await new Promise(resolve => {
+		let settled = false;
+		const finish = value => {
+			if (settled) return;
+			settled = true;
+			resolve(value);
+		};
+		const d = new frappe.ui.Dialog({
+			title: __("Select Supply Quantities"), fields,
+			primary_action_label: __("Create Material Request"),
+			primary_action(values) { finish(values); d.hide(); },
+			onhide() { finish(null); },
+		});
+		d.show();
+	});
+	if (!quantities) return;
+	const items = data.items.map((row, idx) => ({sales_order_item: row.sales_order_item, qty: flt(quantities[`qty_${idx}`])}))
+		.filter(row => row.qty > 0);
+	if (!items.length) return frappe.msgprint(__("Enter a quantity for at least one item."));
+	const mr = await frappe.xcall("qcmc_logic.utils.make_provincial_material_request_from_sales_order", {
+		sales_order: frm.doc.name, source_warehouse: source_wh, items,
+	});
+	frappe.set_route("Form", "Material Request", mr.name);
+};
 
 function refresh_delivery_schedule_buttons(frm) {
 	const group = __("Delivery Schedule");
