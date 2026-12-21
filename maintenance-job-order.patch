@@ -1,0 +1,2125 @@
+From ac2d0c81dbe7a0d488178186de6a8568414eb17e Mon Sep 17 00:00:00 2001
+From: Aljor Ramirez <aljor.er@gmail.com>
+Date: Tue, 22 Dec 2026 07:49:45 +0800
+Subject: [PATCH] Update Maintenance Job Order workflow and migrate activity
+ logs to Job Report
+
+---
+ docs/maintenance_job_workflow_testing.md      |  32 +-
+ qcmc_logic/customs/maintenance_job_order.py   | 123 ++-
+ qcmc_logic/fixtures/doctype.json              | 875 ++++++++++--------
+ qcmc_logic/fixtures/workflow.json             |  18 +-
+ .../fixtures/workflow_action_master.json      |   5 +
+ qcmc_logic/hooks.py                           |   8 +-
+ qcmc_logic/patches.txt                        |   4 +
+ ...remove_edsa_motorpool_maintenance_route.py |  12 +
+ .../rename_maintenance_activate_action.py     |  19 +
+ ...ce_maintenance_activity_with_job_report.py |  28 +
+ .../revise_maintenance_job_workflow.py        |  24 +
+ ...maintenance_job_report_after_activation.py |   1 +
+ .../patches/widen_maintenance_job_report.py   |  12 +
+ qcmc_logic/public/js/maintenance_job_order.js |  15 +-
+ .../tests/test_maintenance_job_controls.py    |  76 +-
+ qcmc_logic/tests/test_maintenance_job_ui.cjs  |  79 ++
+ 16 files changed, 825 insertions(+), 506 deletions(-)
+ create mode 100644 qcmc_logic/patches/remove_edsa_motorpool_maintenance_route.py
+ create mode 100644 qcmc_logic/patches/rename_maintenance_activate_action.py
+ create mode 100644 qcmc_logic/patches/replace_maintenance_activity_with_job_report.py
+ create mode 100644 qcmc_logic/patches/revise_maintenance_job_workflow.py
+ create mode 100644 qcmc_logic/patches/show_maintenance_job_report_after_activation.py
+ create mode 100644 qcmc_logic/patches/widen_maintenance_job_report.py
+ create mode 100644 qcmc_logic/tests/test_maintenance_job_ui.cjs
+
+diff --git a/docs/maintenance_job_workflow_testing.md b/docs/maintenance_job_workflow_testing.md
+index b95a18e..ea61021 100644
+--- a/docs/maintenance_job_workflow_testing.md
++++ b/docs/maintenance_job_workflow_testing.md
+@@ -4,9 +4,9 @@ Maintenance Job Order is the maintenance transaction. This change does not creat
+ 
+ Production sections follow Draft → Submitted → Active → Completed or VOS. RM and Motorpool sections start directly at Submitted, then follow Active → Completed or VOS. VOS means **Valid Out of Service** and is a separate terminal result.
+ 
+-Each role in the following table owns entry into its status. Production creates Draft; a foreman performs Submit; matching Maintenance performs Activate. RM and Motorpool create Submitted directly. Only matching Maintenance can append work activities while Active and select Complete or VOS.
++Each role in the following table owns entry into its status. Production creates Draft; a foreman performs Submit; matching Maintenance performs Tag as Active. RM and Motorpool create Submitted directly. Only matching Maintenance can encode Job Reports while Active and select Complete or VOS.
+ 
+-| Section | Initial state / creator | Submit to Submitted | Activate / activity / Complete / VOS |
++| Section | Initial state / creator | Submit to Submitted | Tag as Active / Job Report / Complete / VOS |
+ | --- | --- | --- | --- |
+ | GUYONG - PRODUCTION | Draft / Production - SMB | Production Foreman - SMB | Maintenance - SMB |
+ | STA CLARA - PRODUCTION | Draft / Production - STCLA | Production Foreman - STCLA | Maintenance - STCLA |
+@@ -24,19 +24,19 @@ Each role in the following table owns entry into its status. Production creates
+ - New jobs start in the configured section state. Frappe assumes a single first workflow state. A narrowly scoped instance validator, bound by `before_validate`, permits authorized new RM/Motorpool jobs to start Submitted; ordinary production and existing-document validation still use the native validator.
+ - All new business states retain Frappe `docstatus=0`. Existing `docstatus=1` records retain that status. Maintenance receives Submit permission because Frappe requires it to update legacy submitted documents; the controller rejects direct document-status changes.
+ - Roles and ordered transitions are enforced for both workflow actions and direct document/API saves. The role entering the destination state performs the transition. Editing without a transition requires the current state's role.
+-- Section is immutable after creation. Request details must be saved separately before advancing to Submitted or Active. Active permits edits only to Work Instruction, Breakdown Code, and new Activity Log rows. Activity entries are append-only and receive server-controlled user/time values. Direct child-document writes are blocked; activity creation APIs must go through the parent so its role and state checks execute.
+-- Completed and VOS require at least one work activity. Both record the decision user/time and are read-only. No rejection, cancellation, reopening, additional approval, or Closed state is introduced.
++- Section is immutable after creation. Request details must be saved separately before advancing to Submitted or Active. Active permits edits only to Work Instruction, Breakdown Code, and Job Report rows. Job Reports have Date Started, Date Finished (both Datetime), Attended By (Data), Action Taken and Remarks (Small Text). Reports can be filled in or corrected while Active. Before Completed or VOS, at least one report is required and every encoded row must contain the first four fields; Remarks is optional. Date Finished cannot precede Date Started. Direct child-document writes are blocked for MJO rows; use the parent so role and state checks execute. The guard does not affect unrelated Asset Repair rows using the shared Job Report DocType.
++- Completed and VOS require at least one complete Job Report. Both record the decision user/time and are read-only, including their Job Reports. No rejection, cancellation, reopening, additional approval, or Closed state is introduced.
+ - Version tracking remains enabled. A Workflow comment records every status change, including direct API saves and initial creation, with the comment's author/time.
+ - The role setup reconciles both DocPerm and overriding Custom DocPerm for Maintenance Job Order. Roles are seeded if absent; no users are automatically assigned roles. Existing unrelated role assignments and permissions on other transactions are preserved.
+ - The Approved state is removed. The migration maps existing Approved jobs to Submitted so Maintenance must explicitly activate them; existing RM/Motorpool Draft jobs become Submitted. Every migration status change is recorded. Existing Active jobs and their status are preserved.
+ 
+ ## Implementation
+ 
+-- `qcmc_logic/customs/maintenance_job_order.py`: section/role configuration, native workflow, initial-state compatibility, backend controls, activity validation, completion metadata, permissions, audit comments, and form configuration API.
+-- `qcmc_logic/public/js/maintenance_job_order.js`: server-provided section choices and roles, initial-state selection, status indicators, active work-log editing and terminal read-only controls. Section remains selectable on new jobs even before a route exists.
++- `qcmc_logic/customs/maintenance_job_order.py`: section/role configuration, native workflow, initial-state compatibility, backend controls, Job Report validation, completion metadata, permissions, audit comments, and form configuration API.
++- `qcmc_logic/public/js/maintenance_job_order.js`: server-provided section choices and roles, initial-state selection, status indicators, active Job Report editing and terminal read-only controls. Section remains selectable on new jobs even before a route exists.
+ - `qcmc_logic/hooks.py`: before-validation preparation, validation of legacy updates, transition audit and cancellation guard.
+ - `qcmc_logic/patches/revise_maintenance_job_workflow.py`: setup and legacy-state migration; registered in patches.txt. `remove_edsa_motorpool_maintenance_route` reconciles the intended routes and retires the cancelled EDSA maintenance role.
+-- Targeted fixtures: Maintenance Job Order, Maintenance Job Activity, Maintenance Job Order Approval, related permissions, and missing role/state/action definitions. Other fixture records are preserved.
++- Targeted fixtures: Maintenance Job Order, Job Report, Maintenance Job Order Approval, related permissions, and missing role/state/action definitions. Other fixture records are preserved.
+ 
+ ## Verification
+ 
+@@ -46,19 +46,25 @@ node qcmc_logic/tests/test_maintenance_job_ui.cjs
+ node --check qcmc_logic/public/js/maintenance_job_order.js
+ ```
+ 
+-Twenty-two focused tests cover all nine routes and both terminal results, initial states, destination-role checks, skipped/reverse transitions, immutable sections, append-only work history, server-controlled attribution/completion metadata, normalized dates, legacy document status, native initial-state compatibility transition audit and direct child-API protection.
++Twenty-five focused tests cover all nine routes and both terminal results, initial states, destination-role checks, skipped/reverse transitions, immutable sections, Active-only Job Reports, server-controlled completion metadata, normalized dates, legacy document status, native initial-state compatibility, transition audit and direct child-API protection.
+ 
+ Additional rollback-only live checks verified auto-routing with no posted section and rejection of wrong-site creation for both Guyong and Sta. Clara, using simulated User Location values without changing user profiles.
+ 
+-The JavaScript controls test covers new-section selection, correct/wrong-site activity access and read-only terminal jobs.
++The JavaScript controls test covers new-section selection, correct/wrong-site Job Report access and read-only terminal jobs.
+ 
+-The setup was applied to `erp.qcstyro.local`. Eighteen rollback-only database scenarios exercised every route to both Completed and VOS through the installed workflow API, including full JSON work-log saves and terminal edit rejection. No test orders were retained; the existing Active order was preserved. Effective permissions were separately evaluated for all 14 business roles. Tests simulate roles within the verification process; browser testing with assigned end-user accounts remains a follow-up.
++The setup was applied to `erp.qcstyro.local`. Eighteen rollback-only database scenarios exercised every route to both Completed and VOS through the installed workflow API, including full JSON Job Report saves and terminal edit rejection. No test orders were retained; the existing Active order was preserved. Effective permissions were separately evaluated for all 14 business roles. Tests simulate roles within the verification process; browser testing with assigned end-user accounts remains a follow-up.
+ 
+ ## User acceptance
+ 
+ 1. Assign the table's roles to the actual requester, foreman and maintenance users or their role profiles.
+ 2. Configure the location of Motorpool QC requestors on their active Employee record (preferred) or User record. Six of the eight enabled Motorpool QC users now have locations copied from unique active employee full-name matches: two Guyong and four EDSA. The remaining two require confirmed locations. EDSA users should use Machine Shop Job Request and its existing profile mapping; their locations are not changed to another site. Refresh the form. Verify that new users can choose an eligible section and that RM/Motorpool requests save directly as Submitted.
+-3. Verify foreman-only Submit and location Maintenance-only Activate.
+-4. While Active, add a description to Activity Log and save. Confirm the user/time is stamped and earlier entries cannot be changed or removed.
+-5. Verify Complete and VOS independently, including the required activity and terminal read-only behavior.
++3. Verify foreman-only Submit and location Maintenance-only Tag as Active.
++4. While Active, encode Job Report dates, Attended By, Action Taken and optional Remarks. Save partial reports and confirm they can be completed/corrected while Active. Try a reversed date range and confirm it is rejected.
++5. Verify Complete and VOS independently, including the required complete Job Report and terminal read-only behavior.
+ 6. Confirm wrong-location users cannot edit work logs or execute actions through Desk or the API.
++
++## Job Report replacement
++
++`replace_maintenance_activity_with_job_report` updates the existing shared `Job Report` child DocType and attaches it as `Maintenance Job Order.job_report`, replacing the Activity Log field. No Activity rows existed on the live site at rollout. For other sites with legacy activities, the patch copies their work text to Action Taken, preserves encoder/time provenance in Remarks, and keeps the original activity rows archived. It does not invent work dates or attendance. Mapping names are deterministic for repeatable migration.
++
++After the change, all 18 rollback-only route/completion scenarios passed with Job Report data. The checks rejected missing/incomplete reports, direct child updates and terminal report edits. Active partial reports were saved and completed through full JSON document updates. Existing real order/report counts were unchanged.
+diff --git a/qcmc_logic/customs/maintenance_job_order.py b/qcmc_logic/customs/maintenance_job_order.py
+index 8aacb18..ce3b6c5 100644
+--- a/qcmc_logic/customs/maintenance_job_order.py
++++ b/qcmc_logic/customs/maintenance_job_order.py
+@@ -8,7 +8,8 @@ from frappe.utils import get_datetime, getdate, now_datetime
+ 
+ DOCTYPE = "Maintenance Job Order"
+ BREAKDOWN_LIST_DOCTYPE = "Breakdown List"
+-ACTIVITY_DOCTYPE = "Maintenance Job Activity"
++JOB_REPORT_DOCTYPE = "Job Report"
++JOB_REPORT_DEPENDENCY = 'eval:!doc.__islocal && ["Active", "Completed", "VOS"].includes(doc.workflow_state)'
+ WORKFLOW_NAME = "Maintenance Job Order Approval"
+ MAINTENANCE_ROLES = {"SMB": "Maintenance - SMB", "STCLA": "Maintenance - STCLA", "MC": "Maintenance - MC"}
+ # location, initial state, creator role, Submitted role
+@@ -25,9 +26,9 @@ SECTION_ROUTES = {
+ }
+ STATES = ("Draft", "Submitted", "Active", "Completed", "VOS")
+ TERMINAL_STATES = {"Completed", "VOS"}
+-ACTIONS = {"Submit": ("Draft", "Submitted"), "Activate": ("Submitted", "Active"),
++ACTIONS = {"Submit": ("Draft", "Submitted"), "Tag as Active": ("Submitted", "Active"),
+            "Complete": ("Active", "Completed"), "VOS": ("Active", "VOS")}
+-ACTIVE_FIELDS = {"work_instruction", "breakdown_code", "activity_log"}
++ACTIVE_FIELDS = {"work_instruction", "breakdown_code", "job_report"}
+ SYSTEM_FIELDS = {"completed_by", "completed_on"}
+ LAYOUT_FIELDS = {"Section Break", "Column Break", "Tab Break", "HTML", "Button"}
+ 
+@@ -122,8 +123,8 @@ def _changed_fields(doc, old):
+         if field.fieldtype in LAYOUT_FIELDS:
+             continue
+         if field.fieldtype in ("Table", "Table MultiSelect"):
+-            if field.fieldname == "activity_log":
+-                continue  # Validated independently, including append-only rules.
++            if field.fieldname == "job_report":
++                continue  # Validated independently, including date and completion rules.
+             def rows(value):
+                 return [{k: str(v) for k, v in row.as_dict().items()
+                          if k not in {"modified", "modified_by"}} for row in (value or [])]
+@@ -140,27 +141,37 @@ def _changed_fields(doc, old):
+     return changed
+ 
+ 
+-def _activity_values(row):
+-    return (row.get("name"), row.get("activity"), row.get("logged_by"),
+-            _value(row.get("logged_on"), "Datetime"))
++def _report_values(rows):
++    return [(row.get("name"), _value(row.get("date_started"), "Datetime"),
++             _value(row.get("date_finished"), "Datetime"),
++             _value(row.get("attended_by")), _value(row.get("action_taken")),
++             _value(row.get("remarks"))) for row in (rows or [])]
+ 
+ 
+-def _validate_activity(doc, old):
+-    previous = (old.get("activity_log") or []) if old else []
+-    rows = doc.get("activity_log") or []
+-    if len(rows) < len(previous) or any(_activity_values(a) != _activity_values(b)
+-                                       for a, b in zip(previous, rows)):
+-        frappe.throw("Activity logs are append-only; existing entries cannot be changed or removed.", frappe.PermissionError)
+-    additions = rows[len(previous):]
+-    if additions and (not old or old.workflow_state != "Active"):
+-        frappe.throw("Activity logs can be created only while the job is Active.", frappe.PermissionError)
+-    if additions:
++def _validate_job_reports(doc, old):
++    previous = (old.get("job_report") or []) if old else []
++    rows = doc.get("job_report") or []
++    changed = _report_values(rows) != _report_values(previous)
++    if changed and (not old or old.workflow_state != "Active"):
++        frappe.throw("Job Reports can be encoded or changed only while the job is Active.", frappe.PermissionError)
++    if changed:
+         _require_role(state_roles(old.section)["Active"])
+-    for row in additions:
+-        if not (row.get("activity") or "").strip():
+-            frappe.throw("Enter the work performed in each activity log entry.", frappe.ValidationError)
+-        row.logged_by = frappe.session.user
+-        row.logged_on = now_datetime()
++    for index, row in enumerate(rows, 1):
++        start, finish = row.get("date_started"), row.get("date_finished")
++        if finish and not start:
++            frappe.throw(f"Job Report row {index}: enter Date Started before Date Finished.", frappe.ValidationError)
++        if start and finish and get_datetime(finish) < get_datetime(start):
++            frappe.throw(f"Job Report row {index}: Date Finished cannot be before Date Started.", frappe.ValidationError)
++    if doc.workflow_state in TERMINAL_STATES:
++        if not rows:
++            frappe.throw("Encode at least one Job Report before marking Completed or VOS.", frappe.ValidationError)
++        for index, row in enumerate(rows, 1):
++            missing = [label for field, label in (
++                ("date_started", "Date Started"), ("date_finished", "Date Finished"),
++                ("attended_by", "Attended By"), ("action_taken", "Action Taken"),
++            ) if not str(row.get(field) or "").strip()]
++            if missing:
++                frappe.throw(f"Job Report row {index}: complete {', '.join(missing)} before Completed or VOS.", frappe.ValidationError)
+ 
+ 
+ def validate(doc, method=None):
+@@ -183,7 +194,7 @@ def validate(doc, method=None):
+     elif current != target:
+         valid = (current, target) in ACTIONS.values() and not (current == "Draft" and route[1] != "Draft")
+         if not valid:
+-            frappe.throw("Only Submit, Activate, Complete or VOS in the configured sequence is allowed.", frappe.PermissionError)
++            frappe.throw("Only Submit, Tag as Active, Complete or VOS in the configured sequence is allowed.", frappe.PermissionError)
+         _require_role(state_roles(old.section)[target])
+     else:
+         _require_role(state_roles(old.section)[current])
+@@ -195,13 +206,11 @@ def validate(doc, method=None):
+         if current != target:
+             allowed = ACTIVE_FIELDS if current == "Active" else set()
+         if allowed is not None and changed - allowed - {"workflow_state"}:
+-            frappe.throw("Save request details before advancing. Active jobs allow only work instructions, breakdown code and activity entries.", frappe.PermissionError)
++            frappe.throw("Save request details before advancing. Active jobs allow only work instructions, breakdown code and Job Reports.", frappe.PermissionError)
+     elif any(doc.get(field) for field in SYSTEM_FIELDS):
+         frappe.throw("Completion user and time are maintained by the server.", frappe.PermissionError)
+-    _validate_activity(doc, old)
++    _validate_job_reports(doc, old)
+     if target in TERMINAL_STATES:
+-        if not doc.get("activity_log"):
+-            frappe.throw("Record an activity log before completing the job or marking it VOS.", frappe.ValidationError)
+         doc.completed_by = frappe.session.user
+         doc.completed_on = now_datetime()
+     doc.workflow_state = target
+@@ -216,10 +225,13 @@ def record_transition(doc, method=None):
+         doc.add_comment("Workflow", f"{source or 'New'} → {doc.workflow_state}")
+ 
+ 
+-def protect_activity(doc, method=None):
+-    # Parent saves persist child rows without document hooks. Direct child APIs
+-    # must not bypass the parent's role, status and append-only checks.
+-    frappe.throw("Update activities through Maintenance Job Order; existing entries are append-only.", frappe.PermissionError)
++def protect_job_report(doc, method=None):
++    # Job Report is shared with Asset Repair. Scope this guard to MJO rows,
++    # including stored parents, so posting a different parent cannot bypass it.
++    stored_parent = (frappe.db.get_value(doc.get("doctype") or JOB_REPORT_DOCTYPE, doc.name, "parenttype")
++                     if doc.get("name") else None)
++    if doc.get("parenttype") == DOCTYPE or stored_parent == DOCTYPE:
++        frappe.throw("Update Job Reports through Maintenance Job Order.", frappe.PermissionError)
+ 
+ 
+ def block_cancel(doc, method=None):
+@@ -254,19 +266,45 @@ def _permission(role, *, create=0, delete=0, submit=0, cancel=0, amend=0):
+             "import": 0, "print": 1, "email": 1, "report": 1, "export": 1, "share": 0}
+ 
+ 
+-def _ensure_activity_doctype():
+-    fields = [_field("activity", "Activity / Work Performed", "Small Text", reqd=1, in_list_view=1),
+-              _field("logged_by", "Logged By", "Link", options="User", read_only=1, in_list_view=1),
+-              _field("logged_on", "Logged On", "Datetime", read_only=1, in_list_view=1)]
+-    dt = (frappe.get_doc("DocType", ACTIVITY_DOCTYPE) if frappe.db.exists("DocType", ACTIVITY_DOCTYPE)
++def _ensure_job_report_doctype():
++    # Keep these shared DocType fields optional. MJO validates complete reports
++    # before its terminal transitions; unrelated Asset Repair rows are unchanged.
++    fields = [
++        _field("date_started", "Date Started", "Datetime", in_list_view=1),
++        _field("date_finished", "Date Finished", "Datetime", in_list_view=1),
++        _field("attended_by", "Attended By", "Data", in_list_view=1),
++        _field("action_taken", "Action Taken", "Small Text", in_list_view=1),
++        _field("remarks", "Remarks", "Small Text"),
++    ]
++    dt = (frappe.get_doc("DocType", JOB_REPORT_DOCTYPE) if frappe.db.exists("DocType", JOB_REPORT_DOCTYPE)
+           else frappe.new_doc("DocType"))
+-    dt.update({"name": ACTIVITY_DOCTYPE, "module": "Assets", "custom": 1, "istable": 1})
++    dt.update({"name": JOB_REPORT_DOCTYPE, "module": "Assets", "custom": 1, "istable": 1})
+     dt.set("fields", fields)
+     dt.save(ignore_permissions=True)
+ 
+ 
++def ensure_job_report_layout(doctype):
++    """Start a full-width section before the report grid, outside details_column."""
++    if not any(row.fieldname == "job_report" for row in doctype.fields):
++        return False
++    before = [(row.fieldname, row.fieldtype, row.depends_on) for row in doctype.fields]
++    section = next((row for row in doctype.fields if row.fieldname == "job_report_section"), None)
++    if section is None:
++        section = doctype.append("fields", _field("job_report_section", None, "Section Break"))
++    section.fieldtype = "Section Break"
++    report = next(row for row in doctype.fields if row.fieldname == "job_report")
++    section.depends_on = JOB_REPORT_DEPENDENCY
++    report.depends_on = JOB_REPORT_DEPENDENCY
++    rows = [row for row in doctype.fields if row.fieldname not in {"job_report_section", "job_report"}]
++    rows.extend([section, report])
++    doctype.set("fields", rows)
++    for index, row in enumerate(doctype.fields, 1):
++        row.idx = index
++    return before != [(row.fieldname, row.fieldtype, row.depends_on) for row in doctype.fields]
++
++
+ def ensure_maintenance_job_order():
+-    _ensure_activity_doctype()
++    _ensure_job_report_doctype()
+     _ensure_breakdown_list()
+     roles = sorted({role for section in SECTION_ROUTES for role in state_roles(section).values() if role})
+     creators = {route[2] for route in SECTION_ROUTES.values()}
+@@ -289,13 +327,15 @@ def ensure_maintenance_job_order():
+         _field("date_needed", "Date Needed", "Datetime", reqd=1),
+         _field("breakdown_code", "Breakdown Code", "Link", options=BREAKDOWN_LIST_DOCTYPE, reqd=1, allow_on_submit=1),
+         _field("work_instruction", "Work Instruction", "Text", allow_on_submit=1),
+-        _field("activity_log", "Activity Log", "Table", options=ACTIVITY_DOCTYPE, allow_on_submit=1, description="Record work performed while Active. VOS means Valid Out of Service."),
++        _field("job_report_section", None, "Section Break"),
++        _field("job_report", "Job Report", "Table", options=JOB_REPORT_DOCTYPE, allow_on_submit=1, description="Encode at least one complete report before Completed or VOS (Valid Out of Service)."),
+         _field("completed_by", "Completed / VOS By", "Link", options="User", read_only=1, allow_on_submit=1, no_copy=1),
+         _field("completed_on", "Completed / VOS On", "Datetime", read_only=1, allow_on_submit=1, no_copy=1),
+         _field("amended_from", "Amended From", "Link", options=DOCTYPE, read_only=1, no_copy=1),
+     ]
+     if frappe.db.exists("DocType", DOCTYPE):
+         dt = frappe.get_doc("DocType", DOCTYPE)
++        dt.set("fields", [row for row in dt.fields if row.fieldname != "activity_log"])
+         for field in fields:
+             existing = next((row for row in dt.fields if row.fieldname == field["fieldname"]), None)
+             if existing:
+@@ -307,6 +347,7 @@ def ensure_maintenance_job_order():
+         dt.update({"name": DOCTYPE, "module": "Assets", "custom": 1,
+                    "autoname": "naming_series:", "is_submittable": 1, "track_changes": 1})
+         dt.set("fields", fields)
++    ensure_job_report_layout(dt)
+     dt.track_changes = 1
+     dt.set("permissions", [dict(permission) for permission in permissions])
+     dt.save(ignore_permissions=True)
+@@ -391,6 +432,8 @@ def _ensure_workflow():
+ 
+ 
+ def apply_workflow(doc, action):
++    if action == "Activate":  # Keep existing API callers compatible with the caption change.
++        action = "Tag as Active"
+     data = frappe.parse_json(doc) if isinstance(doc, str) else doc
+     current = frappe.get_doc(DOCTYPE, data.get("name"))
+     current.check_permission("read")
+diff --git a/qcmc_logic/fixtures/doctype.json b/qcmc_logic/fixtures/doctype.json
+index 5f514e9..c6c67ae 100644
+--- a/qcmc_logic/fixtures/doctype.json
++++ b/qcmc_logic/fixtures/doctype.json
+@@ -34866,7 +34866,137 @@
+     "documentation_url": null,
+     "fetch_from": null,
+     "fetch_if_empty": 0,
+-    "fieldname": "action_taken",
++    "fieldname": "date_started",
++    "fieldtype": "Datetime",
++    "hidden": 0,
++    "hide_border": 0,
++    "hide_days": 0,
++    "hide_seconds": 0,
++    "ignore_user_permissions": 0,
++    "ignore_xss_filter": 0,
++    "in_filter": 0,
++    "in_global_search": 0,
++    "in_list_view": 1,
++    "in_preview": 0,
++    "in_standard_filter": 0,
++    "is_virtual": 0,
++    "label": "Date Started",
++    "length": 0,
++    "link_filters": null,
++    "make_attachment_public": 0,
++    "mandatory_depends_on": null,
++    "mask": 0,
++    "max_height": null,
++    "no_copy": 0,
++    "non_negative": 0,
++    "not_nullable": 0,
++    "oldfieldname": null,
++    "oldfieldtype": null,
++    "options": null,
++    "permlevel": 0,
++    "placeholder": null,
++    "precision": "",
++    "print_hide": 0,
++    "print_hide_if_no_value": 0,
++    "print_width": null,
++    "read_only": 0,
++    "read_only_depends_on": null,
++    "remember_last_selected_value": 0,
++    "report_hide": 0,
++    "reqd": 0,
++    "search_index": 0,
++    "set_only_once": 0,
++    "show_dashboard": 0,
++    "show_description_on_click": 0,
++    "show_on_timeline": 0,
++    "sort_options": 0,
++    "sticky": 0,
++    "translatable": 0,
++    "unique": 0,
++    "width": null
++   },
++   {
++    "alignment": "",
++    "allow_bulk_edit": 0,
++    "allow_in_quick_entry": 0,
++    "allow_on_submit": 0,
++    "bold": 0,
++    "button_color": "",
++    "collapsible": 0,
++    "collapsible_depends_on": null,
++    "columns": 0,
++    "default": null,
++    "depends_on": null,
++    "description": null,
++    "documentation_url": null,
++    "fetch_from": null,
++    "fetch_if_empty": 0,
++    "fieldname": "date_finished",
++    "fieldtype": "Datetime",
++    "hidden": 0,
++    "hide_border": 0,
++    "hide_days": 0,
++    "hide_seconds": 0,
++    "ignore_user_permissions": 0,
++    "ignore_xss_filter": 0,
++    "in_filter": 0,
++    "in_global_search": 0,
++    "in_list_view": 1,
++    "in_preview": 0,
++    "in_standard_filter": 0,
++    "is_virtual": 0,
++    "label": "Date Finished",
++    "length": 0,
++    "link_filters": null,
++    "make_attachment_public": 0,
++    "mandatory_depends_on": null,
++    "mask": 0,
++    "max_height": null,
++    "no_copy": 0,
++    "non_negative": 0,
++    "not_nullable": 0,
++    "oldfieldname": null,
++    "oldfieldtype": null,
++    "options": null,
++    "permlevel": 0,
++    "placeholder": null,
++    "precision": "",
++    "print_hide": 0,
++    "print_hide_if_no_value": 0,
++    "print_width": null,
++    "read_only": 0,
++    "read_only_depends_on": null,
++    "remember_last_selected_value": 0,
++    "report_hide": 0,
++    "reqd": 0,
++    "search_index": 0,
++    "set_only_once": 0,
++    "show_dashboard": 0,
++    "show_description_on_click": 0,
++    "show_on_timeline": 0,
++    "sort_options": 0,
++    "sticky": 0,
++    "translatable": 0,
++    "unique": 0,
++    "width": null
++   },
++   {
++    "alignment": "",
++    "allow_bulk_edit": 0,
++    "allow_in_quick_entry": 0,
++    "allow_on_submit": 0,
++    "bold": 0,
++    "button_color": "",
++    "collapsible": 0,
++    "collapsible_depends_on": null,
++    "columns": 0,
++    "default": null,
++    "depends_on": null,
++    "description": null,
++    "documentation_url": null,
++    "fetch_from": null,
++    "fetch_if_empty": 0,
++    "fieldname": "attended_by",
+     "fieldtype": "Data",
+     "hidden": 0,
+     "hide_border": 0,
+@@ -34876,7 +35006,72 @@
+     "ignore_xss_filter": 0,
+     "in_filter": 0,
+     "in_global_search": 0,
+-    "in_list_view": 0,
++    "in_list_view": 1,
++    "in_preview": 0,
++    "in_standard_filter": 0,
++    "is_virtual": 0,
++    "label": "Attended By",
++    "length": 0,
++    "link_filters": null,
++    "make_attachment_public": 0,
++    "mandatory_depends_on": null,
++    "mask": 0,
++    "max_height": null,
++    "no_copy": 0,
++    "non_negative": 0,
++    "not_nullable": 0,
++    "oldfieldname": null,
++    "oldfieldtype": null,
++    "options": null,
++    "permlevel": 0,
++    "placeholder": null,
++    "precision": "",
++    "print_hide": 0,
++    "print_hide_if_no_value": 0,
++    "print_width": null,
++    "read_only": 0,
++    "read_only_depends_on": null,
++    "remember_last_selected_value": 0,
++    "report_hide": 0,
++    "reqd": 0,
++    "search_index": 0,
++    "set_only_once": 0,
++    "show_dashboard": 0,
++    "show_description_on_click": 0,
++    "show_on_timeline": 0,
++    "sort_options": 0,
++    "sticky": 0,
++    "translatable": 0,
++    "unique": 0,
++    "width": null
++   },
++   {
++    "alignment": "",
++    "allow_bulk_edit": 0,
++    "allow_in_quick_entry": 0,
++    "allow_on_submit": 0,
++    "bold": 0,
++    "button_color": "",
++    "collapsible": 0,
++    "collapsible_depends_on": null,
++    "columns": 0,
++    "default": null,
++    "depends_on": null,
++    "description": null,
++    "documentation_url": null,
++    "fetch_from": null,
++    "fetch_if_empty": 0,
++    "fieldname": "action_taken",
++    "fieldtype": "Small Text",
++    "hidden": 0,
++    "hide_border": 0,
++    "hide_days": 0,
++    "hide_seconds": 0,
++    "ignore_user_permissions": 0,
++    "ignore_xss_filter": 0,
++    "in_filter": 0,
++    "in_global_search": 0,
++    "in_list_view": 1,
+     "in_preview": 0,
+     "in_standard_filter": 0,
+     "is_virtual": 0,
+@@ -34914,6 +35109,71 @@
+     "translatable": 0,
+     "unique": 0,
+     "width": null
++   },
++   {
++    "alignment": "",
++    "allow_bulk_edit": 0,
++    "allow_in_quick_entry": 0,
++    "allow_on_submit": 0,
++    "bold": 0,
++    "button_color": "",
++    "collapsible": 0,
++    "collapsible_depends_on": null,
++    "columns": 0,
++    "default": null,
++    "depends_on": null,
++    "description": null,
++    "documentation_url": null,
++    "fetch_from": null,
++    "fetch_if_empty": 0,
++    "fieldname": "remarks",
++    "fieldtype": "Small Text",
++    "hidden": 0,
++    "hide_border": 0,
++    "hide_days": 0,
++    "hide_seconds": 0,
++    "ignore_user_permissions": 0,
++    "ignore_xss_filter": 0,
++    "in_filter": 0,
++    "in_global_search": 0,
++    "in_list_view": 0,
++    "in_preview": 0,
++    "in_standard_filter": 0,
++    "is_virtual": 0,
++    "label": "Remarks",
++    "length": 0,
++    "link_filters": null,
++    "make_attachment_public": 0,
++    "mandatory_depends_on": null,
++    "mask": 0,
++    "max_height": null,
++    "no_copy": 0,
++    "non_negative": 0,
++    "not_nullable": 0,
++    "oldfieldname": null,
++    "oldfieldtype": null,
++    "options": null,
++    "permlevel": 0,
++    "placeholder": null,
++    "precision": "",
++    "print_hide": 0,
++    "print_hide_if_no_value": 0,
++    "print_width": null,
++    "read_only": 0,
++    "read_only_depends_on": null,
++    "remember_last_selected_value": 0,
++    "report_hide": 0,
++    "reqd": 0,
++    "search_index": 0,
++    "set_only_once": 0,
++    "show_dashboard": 0,
++    "show_description_on_click": 0,
++    "show_on_timeline": 0,
++    "sort_options": 0,
++    "sticky": 0,
++    "translatable": 0,
++    "unique": 0,
++    "width": null
+    }
+   ],
+   "force_re_route_to_default_view": 0,
+@@ -34934,6 +35194,8 @@
+   "links": [],
+   "make_attachments_public": 0,
+   "max_attachments": 0,
++  "migration_hash": "37ff3e3c662613f880fd49cec79a0f78",
++  "modified": "2026-12-21 14:15:28.995499",
+   "module": "Assets",
+   "name": "Job Report",
+   "naming_rule": "",
+@@ -42321,12 +42583,12 @@
+     "columns": 0,
+     "default": null,
+     "depends_on": null,
+-    "description": "Record work performed while Active. VOS means Valid Out of Service.",
++    "description": null,
+     "documentation_url": null,
+     "fetch_from": null,
+     "fetch_if_empty": 0,
+-    "fieldname": "activity_log",
+-    "fieldtype": "Table",
++    "fieldname": "completed_by",
++    "fieldtype": "Link",
+     "hidden": 0,
+     "hide_border": 0,
+     "hide_days": 0,
+@@ -42339,26 +42601,26 @@
+     "in_preview": 0,
+     "in_standard_filter": 0,
+     "is_virtual": 0,
+-    "label": "Activity Log",
++    "label": "Completed / VOS By",
+     "length": 0,
+     "link_filters": null,
+     "make_attachment_public": 0,
+     "mandatory_depends_on": null,
+     "mask": 0,
+     "max_height": null,
+-    "no_copy": 0,
++    "no_copy": 1,
+     "non_negative": 0,
+     "not_nullable": 0,
+     "oldfieldname": null,
+     "oldfieldtype": null,
+-    "options": "Maintenance Job Activity",
++    "options": "User",
+     "permlevel": 0,
+     "placeholder": null,
+     "precision": "",
+     "print_hide": 0,
+     "print_hide_if_no_value": 0,
+     "print_width": null,
+-    "read_only": 0,
++    "read_only": 1,
+     "read_only_depends_on": null,
+     "remember_last_selected_value": 0,
+     "report_hide": 0,
+@@ -42385,13 +42647,78 @@
+     "collapsible_depends_on": null,
+     "columns": 0,
+     "default": null,
+-    "depends_on": null,
++    "depends_on": null,
++    "description": null,
++    "documentation_url": null,
++    "fetch_from": null,
++    "fetch_if_empty": 0,
++    "fieldname": "completed_on",
++    "fieldtype": "Datetime",
++    "hidden": 0,
++    "hide_border": 0,
++    "hide_days": 0,
++    "hide_seconds": 0,
++    "ignore_user_permissions": 0,
++    "ignore_xss_filter": 0,
++    "in_filter": 0,
++    "in_global_search": 0,
++    "in_list_view": 0,
++    "in_preview": 0,
++    "in_standard_filter": 0,
++    "is_virtual": 0,
++    "label": "Completed / VOS On",
++    "length": 0,
++    "link_filters": null,
++    "make_attachment_public": 0,
++    "mandatory_depends_on": null,
++    "mask": 0,
++    "max_height": null,
++    "no_copy": 1,
++    "non_negative": 0,
++    "not_nullable": 0,
++    "oldfieldname": null,
++    "oldfieldtype": null,
++    "options": null,
++    "permlevel": 0,
++    "placeholder": null,
++    "precision": "",
++    "print_hide": 0,
++    "print_hide_if_no_value": 0,
++    "print_width": null,
++    "read_only": 1,
++    "read_only_depends_on": null,
++    "remember_last_selected_value": 0,
++    "report_hide": 0,
++    "reqd": 0,
++    "search_index": 0,
++    "set_only_once": 0,
++    "show_dashboard": 0,
++    "show_description_on_click": 0,
++    "show_on_timeline": 0,
++    "sort_options": 0,
++    "sticky": 0,
++    "translatable": 0,
++    "unique": 0,
++    "width": null
++   },
++   {
++    "alignment": "",
++    "allow_bulk_edit": 0,
++    "allow_in_quick_entry": 0,
++    "allow_on_submit": 0,
++    "bold": 0,
++    "button_color": "",
++    "collapsible": 0,
++    "collapsible_depends_on": null,
++    "columns": 0,
++    "default": null,
++    "depends_on": "eval:!doc.__islocal && [\"Active\", \"Completed\", \"VOS\"].includes(doc.workflow_state)",
+     "description": null,
+     "documentation_url": null,
+     "fetch_from": null,
+     "fetch_if_empty": 0,
+-    "fieldname": "completed_by",
+-    "fieldtype": "Link",
++    "fieldname": "job_report_section",
++    "fieldtype": "Section Break",
+     "hidden": 0,
+     "hide_border": 0,
+     "hide_days": 0,
+@@ -42404,26 +42731,26 @@
+     "in_preview": 0,
+     "in_standard_filter": 0,
+     "is_virtual": 0,
+-    "label": "Completed / VOS By",
++    "label": null,
+     "length": 0,
+     "link_filters": null,
+     "make_attachment_public": 0,
+     "mandatory_depends_on": null,
+     "mask": 0,
+     "max_height": null,
+-    "no_copy": 1,
++    "no_copy": 0,
+     "non_negative": 0,
+     "not_nullable": 0,
+     "oldfieldname": null,
+     "oldfieldtype": null,
+-    "options": "User",
++    "options": null,
+     "permlevel": 0,
+     "placeholder": null,
+     "precision": "",
+     "print_hide": 0,
+     "print_hide_if_no_value": 0,
+     "print_width": null,
+-    "read_only": 1,
++    "read_only": 0,
+     "read_only_depends_on": null,
+     "remember_last_selected_value": 0,
+     "report_hide": 0,
+@@ -42450,13 +42777,13 @@
+     "collapsible_depends_on": null,
+     "columns": 0,
+     "default": null,
+-    "depends_on": null,
+-    "description": null,
++    "depends_on": "eval:!doc.__islocal && [\"Active\", \"Completed\", \"VOS\"].includes(doc.workflow_state)",
++    "description": "Encode at least one complete report before Completed or VOS (Valid Out of Service).",
+     "documentation_url": null,
+     "fetch_from": null,
+     "fetch_if_empty": 0,
+-    "fieldname": "completed_on",
+-    "fieldtype": "Datetime",
++    "fieldname": "job_report",
++    "fieldtype": "Table",
+     "hidden": 0,
+     "hide_border": 0,
+     "hide_days": 0,
+@@ -42469,26 +42796,26 @@
+     "in_preview": 0,
+     "in_standard_filter": 0,
+     "is_virtual": 0,
+-    "label": "Completed / VOS On",
++    "label": "Job Report",
+     "length": 0,
+     "link_filters": null,
+     "make_attachment_public": 0,
+     "mandatory_depends_on": null,
+     "mask": 0,
+     "max_height": null,
+-    "no_copy": 1,
++    "no_copy": 0,
+     "non_negative": 0,
+     "not_nullable": 0,
+     "oldfieldname": null,
+     "oldfieldtype": null,
+-    "options": null,
++    "options": "Job Report",
+     "permlevel": 0,
+     "placeholder": null,
+     "precision": "",
+     "print_hide": 0,
+     "print_hide_if_no_value": 0,
+     "print_width": null,
+-    "read_only": 1,
++    "read_only": 0,
+     "read_only_depends_on": null,
+     "remember_last_selected_value": 0,
+     "report_hide": 0,
+@@ -42523,8 +42850,8 @@
+   "links": [],
+   "make_attachments_public": 0,
+   "max_attachments": 0,
+-  "migration_hash": "2541b03bbd2cba60d002525657773bec",
+-  "modified": "2026-12-21 11:36:51.066218",
++  "migration_hash": "37ff3e3c662613f880fd49cec79a0f78",
++  "modified": "2026-12-21 14:25:08.505720",
+   "module": "Assets",
+   "name": "Maintenance Job Order",
+   "naming_rule": "By \"Naming Series\" field",
+@@ -62518,238 +62845,43 @@
+   "sender_name_field": null,
+   "show_name_in_global_search": 0,
+   "show_preview_popup": 0,
+-  "show_title_field_in_link": 0,
+-  "sort_field": "last_transaction_date",
+-  "sort_order": "DESC",
+-  "states": [],
+-  "subject_field": null,
+-  "timeline_field": null,
+-  "title_field": "item",
+-  "track_changes": 0,
+-  "track_seen": 0,
+-  "track_views": 0,
+-  "translated_doctype": 0,
+-  "website_search_field": null
+- },
+- {
+-  "actions": [],
+-  "allow_auto_repeat": 0,
+-  "allow_copy": 0,
+-  "allow_events_in_timeline": 0,
+-  "allow_guest_to_view": 0,
+-  "allow_import": 0,
+-  "allow_rename": 0,
+-  "autoname": "autoincrement",
+-  "beta": 0,
+-  "color": null,
+-  "custom": 1,
+-  "default_email_template": null,
+-  "default_print_format": null,
+-  "default_view": null,
+-  "description": null,
+-  "docstatus": 0,
+-  "doctype": "DocType",
+-  "document_type": "",
+-  "documentation": null,
+-  "editable_grid": 0,
+-  "email_append_to": 0,
+-  "engine": "InnoDB",
+-  "fields": [
+-   {
+-    "alignment": null,
+-    "allow_bulk_edit": 0,
+-    "allow_in_quick_entry": 0,
+-    "allow_on_submit": 0,
+-    "bold": 0,
+-    "button_color": null,
+-    "collapsible": 0,
+-    "collapsible_depends_on": null,
+-    "columns": 0,
+-    "default": null,
+-    "depends_on": null,
+-    "description": null,
+-    "documentation_url": null,
+-    "fetch_from": null,
+-    "fetch_if_empty": 0,
+-    "fieldname": "event_content_section",
+-    "fieldtype": "Section Break",
+-    "hidden": 0,
+-    "hide_border": 0,
+-    "hide_days": 0,
+-    "hide_seconds": 0,
+-    "ignore_user_permissions": 0,
+-    "ignore_xss_filter": 0,
+-    "in_filter": 0,
+-    "in_global_search": 0,
+-    "in_list_view": 0,
+-    "in_preview": 0,
+-    "in_standard_filter": 0,
+-    "is_virtual": 0,
+-    "label": "Event Content",
+-    "length": 0,
+-    "link_filters": null,
+-    "make_attachment_public": 0,
+-    "mandatory_depends_on": null,
+-    "mask": 0,
+-    "max_height": null,
+-    "no_copy": 0,
+-    "non_negative": 0,
+-    "not_nullable": 0,
+-    "oldfieldname": null,
+-    "oldfieldtype": null,
+-    "options": null,
+-    "permlevel": 0,
+-    "placeholder": null,
+-    "precision": "",
+-    "print_hide": 0,
+-    "print_hide_if_no_value": 0,
+-    "print_width": null,
+-    "read_only": 0,
+-    "read_only_depends_on": null,
+-    "remember_last_selected_value": 0,
+-    "report_hide": 0,
+-    "reqd": 0,
+-    "search_index": 0,
+-    "set_only_once": 0,
+-    "show_dashboard": 0,
+-    "show_description_on_click": 0,
+-    "show_on_timeline": 0,
+-    "sort_options": 0,
+-    "sticky": 0,
+-    "translatable": 0,
+-    "unique": 0,
+-    "width": null
+-   },
+-   {
+-    "alignment": null,
+-    "allow_bulk_edit": 0,
+-    "allow_in_quick_entry": 0,
+-    "allow_on_submit": 0,
+-    "bold": 0,
+-    "button_color": null,
+-    "collapsible": 0,
+-    "collapsible_depends_on": null,
+-    "columns": 0,
+-    "default": null,
+-    "depends_on": null,
+-    "description": null,
+-    "documentation_url": null,
+-    "fetch_from": null,
+-    "fetch_if_empty": 0,
+-    "fieldname": "title",
+-    "fieldtype": "Data",
+-    "hidden": 0,
+-    "hide_border": 0,
+-    "hide_days": 0,
+-    "hide_seconds": 0,
+-    "ignore_user_permissions": 0,
+-    "ignore_xss_filter": 0,
+-    "in_filter": 0,
+-    "in_global_search": 0,
+-    "in_list_view": 1,
+-    "in_preview": 0,
+-    "in_standard_filter": 0,
+-    "is_virtual": 0,
+-    "label": "Title",
+-    "length": 0,
+-    "link_filters": null,
+-    "make_attachment_public": 0,
+-    "mandatory_depends_on": null,
+-    "mask": 0,
+-    "max_height": null,
+-    "no_copy": 0,
+-    "non_negative": 0,
+-    "not_nullable": 0,
+-    "oldfieldname": null,
+-    "oldfieldtype": null,
+-    "options": null,
+-    "permlevel": 0,
+-    "placeholder": null,
+-    "precision": "",
+-    "print_hide": 0,
+-    "print_hide_if_no_value": 0,
+-    "print_width": null,
+-    "read_only": 0,
+-    "read_only_depends_on": null,
+-    "remember_last_selected_value": 0,
+-    "report_hide": 0,
+-    "reqd": 1,
+-    "search_index": 0,
+-    "set_only_once": 0,
+-    "show_dashboard": 0,
+-    "show_description_on_click": 0,
+-    "show_on_timeline": 0,
+-    "sort_options": 0,
+-    "sticky": 0,
+-    "translatable": 0,
+-    "unique": 0,
+-    "width": null
+-   },
+-   {
+-    "alignment": null,
+-    "allow_bulk_edit": 0,
+-    "allow_in_quick_entry": 0,
+-    "allow_on_submit": 0,
+-    "bold": 0,
+-    "button_color": null,
+-    "collapsible": 0,
+-    "collapsible_depends_on": null,
+-    "columns": 0,
+-    "default": null,
+-    "depends_on": null,
+-    "description": null,
+-    "documentation_url": null,
+-    "fetch_from": null,
+-    "fetch_if_empty": 0,
+-    "fieldname": "event_date",
+-    "fieldtype": "Date",
+-    "hidden": 0,
+-    "hide_border": 0,
+-    "hide_days": 0,
+-    "hide_seconds": 0,
+-    "ignore_user_permissions": 0,
+-    "ignore_xss_filter": 0,
+-    "in_filter": 0,
+-    "in_global_search": 0,
+-    "in_list_view": 0,
+-    "in_preview": 0,
+-    "in_standard_filter": 0,
+-    "is_virtual": 0,
+-    "label": "Event Date",
+-    "length": 0,
+-    "link_filters": null,
+-    "make_attachment_public": 0,
+-    "mandatory_depends_on": null,
+-    "mask": 0,
+-    "max_height": null,
+-    "no_copy": 0,
+-    "non_negative": 0,
+-    "not_nullable": 0,
+-    "oldfieldname": null,
+-    "oldfieldtype": null,
+-    "options": null,
+-    "permlevel": 0,
+-    "placeholder": null,
+-    "precision": "",
+-    "print_hide": 0,
+-    "print_hide_if_no_value": 0,
+-    "print_width": null,
+-    "read_only": 0,
+-    "read_only_depends_on": null,
+-    "remember_last_selected_value": 0,
+-    "report_hide": 0,
+-    "reqd": 0,
+-    "search_index": 0,
+-    "set_only_once": 0,
+-    "show_dashboard": 0,
+-    "show_description_on_click": 0,
+-    "show_on_timeline": 0,
+-    "sort_options": 0,
+-    "sticky": 0,
+-    "translatable": 0,
+-    "unique": 0,
+-    "width": null
+-   },
++  "show_title_field_in_link": 0,
++  "sort_field": "last_transaction_date",
++  "sort_order": "DESC",
++  "states": [],
++  "subject_field": null,
++  "timeline_field": null,
++  "title_field": "item",
++  "track_changes": 0,
++  "track_seen": 0,
++  "track_views": 0,
++  "translated_doctype": 0,
++  "website_search_field": null
++ },
++ {
++  "actions": [],
++  "allow_auto_repeat": 0,
++  "allow_copy": 0,
++  "allow_events_in_timeline": 0,
++  "allow_guest_to_view": 0,
++  "allow_import": 0,
++  "allow_rename": 0,
++  "autoname": "autoincrement",
++  "beta": 0,
++  "color": null,
++  "custom": 1,
++  "default_email_template": null,
++  "default_print_format": null,
++  "default_view": null,
++  "description": null,
++  "docstatus": 0,
++  "doctype": "DocType",
++  "document_type": "",
++  "documentation": null,
++  "editable_grid": 0,
++  "email_append_to": 0,
++  "engine": "InnoDB",
++  "fields": [
+    {
+     "alignment": null,
+     "allow_bulk_edit": 0,
+@@ -62766,8 +62898,8 @@
+     "documentation_url": null,
+     "fetch_from": null,
+     "fetch_if_empty": 0,
+-    "fieldname": "url",
+-    "fieldtype": "Data",
++    "fieldname": "event_content_section",
++    "fieldtype": "Section Break",
+     "hidden": 0,
+     "hide_border": 0,
+     "hide_days": 0,
+@@ -62776,11 +62908,11 @@
+     "ignore_xss_filter": 0,
+     "in_filter": 0,
+     "in_global_search": 0,
+-    "in_list_view": 1,
++    "in_list_view": 0,
+     "in_preview": 0,
+     "in_standard_filter": 0,
+     "is_virtual": 0,
+-    "label": "URL",
++    "label": "Event Content",
+     "length": 0,
+     "link_filters": null,
+     "make_attachment_public": 0,
+@@ -62803,7 +62935,7 @@
+     "read_only_depends_on": null,
+     "remember_last_selected_value": 0,
+     "report_hide": 0,
+-    "reqd": 1,
++    "reqd": 0,
+     "search_index": 0,
+     "set_only_once": 0,
+     "show_dashboard": 0,
+@@ -62831,8 +62963,8 @@
+     "documentation_url": null,
+     "fetch_from": null,
+     "fetch_if_empty": 0,
+-    "fieldname": "thumbnail",
+-    "fieldtype": "Attach Image",
++    "fieldname": "title",
++    "fieldtype": "Data",
+     "hidden": 0,
+     "hide_border": 0,
+     "hide_days": 0,
+@@ -62841,11 +62973,11 @@
+     "ignore_xss_filter": 0,
+     "in_filter": 0,
+     "in_global_search": 0,
+-    "in_list_view": 0,
++    "in_list_view": 1,
+     "in_preview": 0,
+     "in_standard_filter": 0,
+     "is_virtual": 0,
+-    "label": "Thumbnail",
++    "label": "Title",
+     "length": 0,
+     "link_filters": null,
+     "make_attachment_public": 0,
+@@ -62868,7 +63000,7 @@
+     "read_only_depends_on": null,
+     "remember_last_selected_value": 0,
+     "report_hide": 0,
+-    "reqd": 0,
++    "reqd": 1,
+     "search_index": 0,
+     "set_only_once": 0,
+     "show_dashboard": 0,
+@@ -62896,8 +63028,8 @@
+     "documentation_url": null,
+     "fetch_from": null,
+     "fetch_if_empty": 0,
+-    "fieldname": "summary",
+-    "fieldtype": "Small Text",
++    "fieldname": "event_date",
++    "fieldtype": "Date",
+     "hidden": 0,
+     "hide_border": 0,
+     "hide_days": 0,
+@@ -62910,7 +63042,7 @@
+     "in_preview": 0,
+     "in_standard_filter": 0,
+     "is_virtual": 0,
+-    "label": "Summary",
++    "label": "Event Date",
+     "length": 0,
+     "link_filters": null,
+     "make_attachment_public": 0,
+@@ -62961,8 +63093,8 @@
+     "documentation_url": null,
+     "fetch_from": null,
+     "fetch_if_empty": 0,
+-    "fieldname": "sort_order",
+-    "fieldtype": "Int",
++    "fieldname": "url",
++    "fieldtype": "Data",
+     "hidden": 0,
+     "hide_border": 0,
+     "hide_days": 0,
+@@ -62971,11 +63103,11 @@
+     "ignore_xss_filter": 0,
+     "in_filter": 0,
+     "in_global_search": 0,
+-    "in_list_view": 0,
++    "in_list_view": 1,
+     "in_preview": 0,
+     "in_standard_filter": 0,
+     "is_virtual": 0,
+-    "label": "Sort Order",
++    "label": "URL",
+     "length": 0,
+     "link_filters": null,
+     "make_attachment_public": 0,
+@@ -62998,7 +63130,7 @@
+     "read_only_depends_on": null,
+     "remember_last_selected_value": 0,
+     "report_hide": 0,
+-    "reqd": 0,
++    "reqd": 1,
+     "search_index": 0,
+     "set_only_once": 0,
+     "show_dashboard": 0,
+@@ -63020,14 +63152,14 @@
+     "collapsible": 0,
+     "collapsible_depends_on": null,
+     "columns": 0,
+-    "default": "0",
++    "default": null,
+     "depends_on": null,
+     "description": null,
+     "documentation_url": null,
+     "fetch_from": null,
+     "fetch_if_empty": 0,
+-    "fieldname": "published",
+-    "fieldtype": "Check",
++    "fieldname": "thumbnail",
++    "fieldtype": "Attach Image",
+     "hidden": 0,
+     "hide_border": 0,
+     "hide_days": 0,
+@@ -63040,7 +63172,7 @@
+     "in_preview": 0,
+     "in_standard_filter": 0,
+     "is_virtual": 0,
+-    "label": "Published",
++    "label": "Thumbnail",
+     "length": 0,
+     "link_filters": null,
+     "make_attachment_public": 0,
+@@ -63074,111 +63206,14 @@
+     "translatable": 0,
+     "unique": 0,
+     "width": null
+-   }
+-  ],
+-  "force_re_route_to_default_view": 0,
+-  "grid_page_length": 0,
+-  "has_web_view": 0,
+-  "hide_toolbar": 0,
+-  "icon": null,
+-  "image_field": null,
+-  "in_create": 0,
+-  "index_web_pages_for_search": 1,
+-  "is_calendar_and_gantt": 0,
+-  "is_published_field": null,
+-  "is_submittable": 0,
+-  "is_tree": 0,
+-  "is_virtual": 0,
+-  "issingle": 0,
+-  "istable": 0,
+-  "links": [],
+-  "make_attachments_public": 0,
+-  "max_attachments": 0,
+-  "module": "QCMC Logics",
+-  "name": "Website Event",
+-  "naming_rule": "Autoincrement",
+-  "nsm_parent_field": null,
+-  "permissions": [
+-   {
+-    "amend": 0,
+-    "cancel": 0,
+-    "create": 1,
+-    "delete": 1,
+-    "email": 1,
+-    "export": 1,
+-    "if_owner": 0,
+-    "impersonate": 0,
+-    "import": 0,
+-    "mask": 0,
+-    "permlevel": 0,
+-    "print": 1,
+-    "read": 1,
+-    "report": 1,
+-    "role": "System Manager",
+-    "select": 0,
+-    "share": 1,
+-    "submit": 0,
+-    "write": 1
+-   }
+-  ],
+-  "protect_attached_files": 0,
+-  "queue_in_background": 0,
+-  "quick_entry": 0,
+-  "read_only": 0,
+-  "recipient_account_field": null,
+-  "restrict_to_domain": null,
+-  "route": null,
+-  "row_format": "Dynamic",
+-  "rows_threshold_for_grid_search": 0,
+-  "search_fields": null,
+-  "sender_field": null,
+-  "sender_name_field": null,
+-  "show_name_in_global_search": 0,
+-  "show_preview_popup": 0,
+-  "show_title_field_in_link": 0,
+-  "sort_field": "modified",
+-  "sort_order": "DESC",
+-  "states": [],
+-  "subject_field": null,
+-  "timeline_field": null,
+-  "title_field": null,
+-  "track_changes": 0,
+-  "track_seen": 0,
+-  "track_views": 0,
+-  "translated_doctype": 0,
+-  "website_search_field": null
+- },
+- {
+-  "actions": [],
+-  "allow_auto_repeat": 0,
+-  "allow_copy": 0,
+-  "allow_events_in_timeline": 0,
+-  "allow_guest_to_view": 0,
+-  "allow_import": 0,
+-  "allow_rename": 1,
+-  "autoname": null,
+-  "beta": 0,
+-  "color": null,
+-  "custom": 1,
+-  "default_email_template": null,
+-  "default_print_format": null,
+-  "default_view": null,
+-  "description": null,
+-  "docstatus": 0,
+-  "doctype": "DocType",
+-  "document_type": "",
+-  "documentation": null,
+-  "editable_grid": 1,
+-  "email_append_to": 0,
+-  "engine": "InnoDB",
+-  "fields": [
++   },
+    {
+-    "alignment": "",
++    "alignment": null,
+     "allow_bulk_edit": 0,
+     "allow_in_quick_entry": 0,
+     "allow_on_submit": 0,
+     "bold": 0,
+-    "button_color": "",
++    "button_color": null,
+     "collapsible": 0,
+     "collapsible_depends_on": null,
+     "columns": 0,
+@@ -63188,7 +63223,7 @@
+     "documentation_url": null,
+     "fetch_from": null,
+     "fetch_if_empty": 0,
+-    "fieldname": "activity",
++    "fieldname": "summary",
+     "fieldtype": "Small Text",
+     "hidden": 0,
+     "hide_border": 0,
+@@ -63198,11 +63233,11 @@
+     "ignore_xss_filter": 0,
+     "in_filter": 0,
+     "in_global_search": 0,
+-    "in_list_view": 1,
++    "in_list_view": 0,
+     "in_preview": 0,
+     "in_standard_filter": 0,
+     "is_virtual": 0,
+-    "label": "Activity / Work Performed",
++    "label": "Summary",
+     "length": 0,
+     "link_filters": null,
+     "make_attachment_public": 0,
+@@ -63225,7 +63260,7 @@
+     "read_only_depends_on": null,
+     "remember_last_selected_value": 0,
+     "report_hide": 0,
+-    "reqd": 1,
++    "reqd": 0,
+     "search_index": 0,
+     "set_only_once": 0,
+     "show_dashboard": 0,
+@@ -63238,12 +63273,12 @@
+     "width": null
+    },
+    {
+-    "alignment": "",
++    "alignment": null,
+     "allow_bulk_edit": 0,
+     "allow_in_quick_entry": 0,
+     "allow_on_submit": 0,
+     "bold": 0,
+-    "button_color": "",
++    "button_color": null,
+     "collapsible": 0,
+     "collapsible_depends_on": null,
+     "columns": 0,
+@@ -63253,8 +63288,8 @@
+     "documentation_url": null,
+     "fetch_from": null,
+     "fetch_if_empty": 0,
+-    "fieldname": "logged_by",
+-    "fieldtype": "Link",
++    "fieldname": "sort_order",
++    "fieldtype": "Int",
+     "hidden": 0,
+     "hide_border": 0,
+     "hide_days": 0,
+@@ -63263,11 +63298,11 @@
+     "ignore_xss_filter": 0,
+     "in_filter": 0,
+     "in_global_search": 0,
+-    "in_list_view": 1,
++    "in_list_view": 0,
+     "in_preview": 0,
+     "in_standard_filter": 0,
+     "is_virtual": 0,
+-    "label": "Logged By",
++    "label": "Sort Order",
+     "length": 0,
+     "link_filters": null,
+     "make_attachment_public": 0,
+@@ -63279,14 +63314,14 @@
+     "not_nullable": 0,
+     "oldfieldname": null,
+     "oldfieldtype": null,
+-    "options": "User",
++    "options": null,
+     "permlevel": 0,
+     "placeholder": null,
+     "precision": "",
+     "print_hide": 0,
+     "print_hide_if_no_value": 0,
+     "print_width": null,
+-    "read_only": 1,
++    "read_only": 0,
+     "read_only_depends_on": null,
+     "remember_last_selected_value": 0,
+     "report_hide": 0,
+@@ -63303,23 +63338,23 @@
+     "width": null
+    },
+    {
+-    "alignment": "",
++    "alignment": null,
+     "allow_bulk_edit": 0,
+     "allow_in_quick_entry": 0,
+     "allow_on_submit": 0,
+     "bold": 0,
+-    "button_color": "",
++    "button_color": null,
+     "collapsible": 0,
+     "collapsible_depends_on": null,
+     "columns": 0,
+-    "default": null,
++    "default": "0",
+     "depends_on": null,
+     "description": null,
+     "documentation_url": null,
+     "fetch_from": null,
+     "fetch_if_empty": 0,
+-    "fieldname": "logged_on",
+-    "fieldtype": "Datetime",
++    "fieldname": "published",
++    "fieldtype": "Check",
+     "hidden": 0,
+     "hide_border": 0,
+     "hide_days": 0,
+@@ -63328,11 +63363,11 @@
+     "ignore_xss_filter": 0,
+     "in_filter": 0,
+     "in_global_search": 0,
+-    "in_list_view": 1,
++    "in_list_view": 0,
+     "in_preview": 0,
+     "in_standard_filter": 0,
+     "is_virtual": 0,
+-    "label": "Logged On",
++    "label": "Published",
+     "length": 0,
+     "link_filters": null,
+     "make_attachment_public": 0,
+@@ -63351,7 +63386,7 @@
+     "print_hide": 0,
+     "print_hide_if_no_value": 0,
+     "print_width": null,
+-    "read_only": 1,
++    "read_only": 0,
+     "read_only_depends_on": null,
+     "remember_last_selected_value": 0,
+     "report_hide": 0,
+@@ -63369,7 +63404,7 @@
+    }
+   ],
+   "force_re_route_to_default_view": 0,
+-  "grid_page_length": 50,
++  "grid_page_length": 0,
+   "has_web_view": 0,
+   "hide_toolbar": 0,
+   "icon": null,
+@@ -63382,17 +63417,37 @@
+   "is_tree": 0,
+   "is_virtual": 0,
+   "issingle": 0,
+-  "istable": 1,
++  "istable": 0,
+   "links": [],
+   "make_attachments_public": 0,
+   "max_attachments": 0,
+-  "migration_hash": null,
+-  "modified": "2026-12-21 11:36:50.325969",
+-  "module": "Assets",
+-  "name": "Maintenance Job Activity",
+-  "naming_rule": "",
++  "module": "QCMC Logics",
++  "name": "Website Event",
++  "naming_rule": "Autoincrement",
+   "nsm_parent_field": null,
+-  "permissions": [],
++  "permissions": [
++   {
++    "amend": 0,
++    "cancel": 0,
++    "create": 1,
++    "delete": 1,
++    "email": 1,
++    "export": 1,
++    "if_owner": 0,
++    "impersonate": 0,
++    "import": 0,
++    "mask": 0,
++    "permlevel": 0,
++    "print": 1,
++    "read": 1,
++    "report": 1,
++    "role": "System Manager",
++    "select": 0,
++    "share": 1,
++    "submit": 0,
++    "write": 1
++   }
++  ],
+   "protect_attached_files": 0,
+   "queue_in_background": 0,
+   "quick_entry": 0,
+@@ -63401,14 +63456,14 @@
+   "restrict_to_domain": null,
+   "route": null,
+   "row_format": "Dynamic",
+-  "rows_threshold_for_grid_search": 20,
++  "rows_threshold_for_grid_search": 0,
+   "search_fields": null,
+   "sender_field": null,
+   "sender_name_field": null,
+   "show_name_in_global_search": 0,
+   "show_preview_popup": 0,
+   "show_title_field_in_link": 0,
+-  "sort_field": "creation",
++  "sort_field": "modified",
+   "sort_order": "DESC",
+   "states": [],
+   "subject_field": null,
+diff --git a/qcmc_logic/fixtures/workflow.json b/qcmc_logic/fixtures/workflow.json
+index e15423e..3e282a0 100644
+--- a/qcmc_logic/fixtures/workflow.json
++++ b/qcmc_logic/fixtures/workflow.json
+@@ -3356,7 +3356,7 @@
+     "workflow_builder_id": null
+    },
+    {
+-    "action": "Activate",
++    "action": "Tag as Active",
+     "allow_self_approval": 1,
+     "allowed": "Maintenance - SMB",
+     "condition": "doc.section.strip().upper() == 'GUYONG - PRODUCTION'",
+@@ -3400,7 +3400,7 @@
+     "workflow_builder_id": null
+    },
+    {
+-    "action": "Activate",
++    "action": "Tag as Active",
+     "allow_self_approval": 1,
+     "allowed": "Maintenance - STCLA",
+     "condition": "doc.section.strip().upper() == 'STA CLARA - PRODUCTION'",
+@@ -3444,7 +3444,7 @@
+     "workflow_builder_id": null
+    },
+    {
+-    "action": "Activate",
++    "action": "Tag as Active",
+     "allow_self_approval": 1,
+     "allowed": "Maintenance - MC",
+     "condition": "doc.section.strip().upper() == 'MC - PRODUCTION'",
+@@ -3477,7 +3477,7 @@
+     "workflow_builder_id": null
+    },
+    {
+-    "action": "Activate",
++    "action": "Tag as Active",
+     "allow_self_approval": 1,
+     "allowed": "Maintenance - MC",
+     "condition": "doc.section.strip().upper() == 'MC - RM'",
+@@ -3510,7 +3510,7 @@
+     "workflow_builder_id": null
+    },
+    {
+-    "action": "Activate",
++    "action": "Tag as Active",
+     "allow_self_approval": 1,
+     "allowed": "Maintenance - SMB",
+     "condition": "doc.section.strip().upper() == 'GUYONG - RM'",
+@@ -3543,7 +3543,7 @@
+     "workflow_builder_id": null
+    },
+    {
+-    "action": "Activate",
++    "action": "Tag as Active",
+     "allow_self_approval": 1,
+     "allowed": "Maintenance - STCLA",
+     "condition": "doc.section.strip().upper() == 'STA CLARA - RM'",
+@@ -3576,7 +3576,7 @@
+     "workflow_builder_id": null
+    },
+    {
+-    "action": "Activate",
++    "action": "Tag as Active",
+     "allow_self_approval": 1,
+     "allowed": "Maintenance - MC",
+     "condition": "doc.section.strip().upper() == 'MC - MOTORPOOL'",
+@@ -3609,7 +3609,7 @@
+     "workflow_builder_id": null
+    },
+    {
+-    "action": "Activate",
++    "action": "Tag as Active",
+     "allow_self_approval": 1,
+     "allowed": "Maintenance - SMB",
+     "condition": "doc.section.strip().upper() == 'GUYONG - MOTORPOOL'",
+@@ -3642,7 +3642,7 @@
+     "workflow_builder_id": null
+    },
+    {
+-    "action": "Activate",
++    "action": "Tag as Active",
+     "allow_self_approval": 1,
+     "allowed": "Maintenance - STCLA",
+     "condition": "doc.section.strip().upper() == 'STA CLARA - MOTORPOOL'",
+diff --git a/qcmc_logic/fixtures/workflow_action_master.json b/qcmc_logic/fixtures/workflow_action_master.json
+index f3bce6c..b0f0fb8 100644
+--- a/qcmc_logic/fixtures/workflow_action_master.json
++++ b/qcmc_logic/fixtures/workflow_action_master.json
+@@ -454,5 +454,10 @@
+   "modified": "2026-12-21 11:35:00.246006",
+   "name": "VOS",
+   "workflow_action_name": "VOS"
++ },
++ {
++  "doctype": "Workflow Action Master",
++  "name": "Tag as Active",
++  "workflow_action_name": "Tag as Active"
+  }
+ ]
+diff --git a/qcmc_logic/hooks.py b/qcmc_logic/hooks.py
+index 9fdbd01..13926a9 100644
+--- a/qcmc_logic/hooks.py
++++ b/qcmc_logic/hooks.py
+@@ -233,8 +233,12 @@ doc_events = {
+         "validate": "qcmc_logic.customs.machine_shop_job_request.validate",
+     },
+     "Maintenance Job Activity": {
+-        "before_validate": "qcmc_logic.customs.maintenance_job_order.protect_activity",
+-        "on_trash": "qcmc_logic.customs.maintenance_job_order.protect_activity",
++        "before_validate": "qcmc_logic.customs.maintenance_job_order.protect_job_report",
++        "on_trash": "qcmc_logic.customs.maintenance_job_order.protect_job_report",
++    },
++    "Job Report": {
++        "before_validate": "qcmc_logic.customs.maintenance_job_order.protect_job_report",
++        "on_trash": "qcmc_logic.customs.maintenance_job_order.protect_job_report",
+     },
+     "Maintenance Job Order": {
+         "autoname": "qcmc_logic.customs.maintenance_job_order.autoname",
+diff --git a/qcmc_logic/patches.txt b/qcmc_logic/patches.txt
+index 649d170..4cc3d2d 100644
+--- a/qcmc_logic/patches.txt
++++ b/qcmc_logic/patches.txt
+@@ -222,3 +222,7 @@ qcmc_logic.patches.setup_bench_legacy_sql
+ qcmc_logic.patches.add_collection_receipt_ownership
+ qcmc_logic.patches.revise_maintenance_job_workflow
+ qcmc_logic.patches.remove_edsa_motorpool_maintenance_route
++qcmc_logic.patches.replace_maintenance_activity_with_job_report
++qcmc_logic.patches.widen_maintenance_job_report
++qcmc_logic.patches.show_maintenance_job_report_after_activation
++qcmc_logic.patches.rename_maintenance_activate_action
+diff --git a/qcmc_logic/patches/remove_edsa_motorpool_maintenance_route.py b/qcmc_logic/patches/remove_edsa_motorpool_maintenance_route.py
+new file mode 100644
+index 0000000..3693b92
+--- /dev/null
++++ b/qcmc_logic/patches/remove_edsa_motorpool_maintenance_route.py
+@@ -0,0 +1,12 @@
++import frappe
++
++from qcmc_logic.customs.maintenance_job_order import ensure_maintenance_job_order
++
++
++def execute():
++    ensure_maintenance_job_order()
++    # Retire only the role introduced for the subsequently cancelled EDSA route.
++    # Native link checks protect any unexpected user/profile assignments.
++    if frappe.db.exists("Role", "Maintenance - EDSA"):
++        frappe.delete_doc("Role", "Maintenance - EDSA", ignore_permissions=True)
++    frappe.clear_cache()
+diff --git a/qcmc_logic/patches/rename_maintenance_activate_action.py b/qcmc_logic/patches/rename_maintenance_activate_action.py
+new file mode 100644
+index 0000000..9b2351c
+--- /dev/null
++++ b/qcmc_logic/patches/rename_maintenance_activate_action.py
+@@ -0,0 +1,19 @@
++import frappe
++
++from qcmc_logic.customs.maintenance_job_order import DOCTYPE, WORKFLOW_NAME
++
++
++def execute():
++    if not frappe.db.exists("Workflow", WORKFLOW_NAME):
++        return
++    if not frappe.db.exists("Workflow Action Master", "Tag as Active"):
++        frappe.get_doc({"doctype": "Workflow Action Master", "workflow_action_name": "Tag as Active"}).insert(ignore_permissions=True)
++    workflow = frappe.get_doc("Workflow", WORKFLOW_NAME)
++    changed = False
++    for transition in workflow.transitions:
++        if transition.state == "Submitted" and transition.next_state == "Active" and transition.action == "Activate":
++            transition.action = "Tag as Active"
++            changed = True
++    if changed:
++        workflow.save(ignore_permissions=True)
++    frappe.clear_cache(doctype=DOCTYPE)
+diff --git a/qcmc_logic/patches/replace_maintenance_activity_with_job_report.py b/qcmc_logic/patches/replace_maintenance_activity_with_job_report.py
+new file mode 100644
+index 0000000..9a6b44c
+--- /dev/null
++++ b/qcmc_logic/patches/replace_maintenance_activity_with_job_report.py
+@@ -0,0 +1,28 @@
++import frappe
++
++from qcmc_logic.customs.maintenance_job_order import DOCTYPE, JOB_REPORT_DOCTYPE, ensure_maintenance_job_order
++
++
++def execute():
++    legacy = []
++    if frappe.db.exists("DocType", "Maintenance Job Activity"):
++        legacy = frappe.get_all(
++            "Maintenance Job Activity", filters={"parenttype": DOCTYPE, "parentfield": "activity_log"},
++            fields=["name", "parent", "idx", "activity", "logged_by", "logged_on", "creation", "owner", "docstatus"],
++        )
++    ensure_maintenance_job_order()
++    for row in legacy:
++        name = "mjo-activity-" + row.name
++        if frappe.db.exists(JOB_REPORT_DOCTYPE, name):
++            continue
++        # Do not invent repair dates or an attending technician from an audit log.
++        # Keep original rows archived; dates/attendee can be completed while Active.
++        report = frappe.get_doc({
++            "doctype": JOB_REPORT_DOCTYPE, "name": name, "parent": row.parent,
++            "parenttype": DOCTYPE, "parentfield": "job_report", "idx": row.idx,
++            "action_taken": row.activity,
++            "remarks": f"Migrated Activity Log. Encoded by {row.logged_by or row.owner or ''} on {row.logged_on or row.creation or ''}. Repair dates and attendee were not recorded.",
++            "owner": row.owner, "creation": row.creation, "docstatus": row.docstatus,
++        })
++        report.db_insert()
++    frappe.clear_cache()
+diff --git a/qcmc_logic/patches/revise_maintenance_job_workflow.py b/qcmc_logic/patches/revise_maintenance_job_workflow.py
+new file mode 100644
+index 0000000..c7195cd
+--- /dev/null
++++ b/qcmc_logic/patches/revise_maintenance_job_workflow.py
+@@ -0,0 +1,24 @@
++import frappe
++
++from qcmc_logic.customs.maintenance_job_order import DOCTYPE, SECTION_ROUTES, ensure_maintenance_job_order
++
++
++def execute():
++    ensure_maintenance_job_order()
++    # Approved is removed. Preserve the approval gate by returning those jobs to
++    # Submitted, so location Maintenance must explicitly activate them.
++    for row in frappe.get_all(DOCTYPE, fields=["name", "section", "workflow_state"]):
++        route = SECTION_ROUTES.get((row.section or "").strip().upper())
++        if not route:
++            continue
++        target = None
++        if row.workflow_state == "Approved":
++            target = "Submitted"
++        elif row.workflow_state == "Draft" and route[1] == "Submitted":
++            target = "Submitted"
++        if target:
++            frappe.db.set_value(DOCTYPE, row.name, "workflow_state", target)
++            frappe.get_doc(DOCTYPE, row.name).add_comment(
++                "Workflow", f"Workflow migration: {row.workflow_state} → {target}"
++            )
++    frappe.clear_cache(doctype=DOCTYPE)
+diff --git a/qcmc_logic/patches/show_maintenance_job_report_after_activation.py b/qcmc_logic/patches/show_maintenance_job_report_after_activation.py
+new file mode 100644
+index 0000000..082dc2f
+--- /dev/null
++++ b/qcmc_logic/patches/show_maintenance_job_report_after_activation.py
+@@ -0,0 +1 @@
++from qcmc_logic.patches.widen_maintenance_job_report import execute
+diff --git a/qcmc_logic/patches/widen_maintenance_job_report.py b/qcmc_logic/patches/widen_maintenance_job_report.py
+new file mode 100644
+index 0000000..6857060
+--- /dev/null
++++ b/qcmc_logic/patches/widen_maintenance_job_report.py
+@@ -0,0 +1,12 @@
++import frappe
++
++from qcmc_logic.customs.maintenance_job_order import DOCTYPE, ensure_job_report_layout
++
++
++def execute():
++    if not frappe.db.exists("DocType", DOCTYPE):
++        return
++    doctype = frappe.get_doc("DocType", DOCTYPE)
++    if ensure_job_report_layout(doctype):
++        doctype.save(ignore_permissions=True)
++    frappe.clear_cache(doctype=DOCTYPE)
+diff --git a/qcmc_logic/public/js/maintenance_job_order.js b/qcmc_logic/public/js/maintenance_job_order.js
+index acfe21d..e13a5e6 100644
+--- a/qcmc_logic/public/js/maintenance_job_order.js
++++ b/qcmc_logic/public/js/maintenance_job_order.js
+@@ -1,5 +1,8 @@
+ frappe.ui.form.on("Maintenance Job Order", {
+     async setup(frm) {
++        frm.set_query("item", () => ({
++            filters: { custom_inventory_group: ["in", ["MACHINE", "MOULD"]] },
++        }));
+         const response = await frappe.call({
+             method: "qcmc_logic.customs.maintenance_job_order.get_form_config",
+         });
+@@ -53,18 +56,10 @@ function maintenance_job_edit_control(frm) {
+         // Keep Section selectable before a route exists; never lock new users out.
+         let locked = df.fieldname === "section" && frm.is_new() ? false : !can_edit;
+         if (df.fieldname === "section" && !frm.is_new()) locked = true;
+-        if (state === "Active" && !["work_instruction", "breakdown_code", "activity_log"].includes(df.fieldname)) locked = true;
+-        if (df.fieldname === "activity_log" && (frm.is_new() || state !== "Active")) locked = true;
++        if (state === "Active" && !["work_instruction", "breakdown_code", "job_report"].includes(df.fieldname)) locked = true;
++        if (df.fieldname === "job_report" && (frm.is_new() || state !== "Active")) locked = true;
+         frm.set_df_property(df.fieldname, "read_only", locked ? 1 : frm._maintenance_read_only[df.fieldname]);
+     });
+-    const grid = frm.fields_dict.activity_log?.grid;
+-    if (grid) {
+-        grid.cannot_delete_rows = true;
+-        // Persisted entries are immutable. Maintenance may append new entries.
+-        grid.grid_rows?.forEach((row) => {
+-            if (row.doc.logged_on) row.toggle_editable("activity", false);
+-        });
+-    }
+     const colors = {Draft: "orange", Submitted: "blue", Active: "green", Completed: "green", VOS: "purple"};
+     frm.page.set_indicator(state === "VOS" ? __("VOS — Valid Out of Service") : __(state), colors[state] || "gray");
+ }
+diff --git a/qcmc_logic/tests/test_maintenance_job_controls.py b/qcmc_logic/tests/test_maintenance_job_controls.py
+index c06c7e8..40e19c4 100644
+--- a/qcmc_logic/tests/test_maintenance_job_controls.py
++++ b/qcmc_logic/tests/test_maintenance_job_controls.py
+@@ -11,7 +11,7 @@ from qcmc_logic.customs import maintenance_job_order as m
+ FIELDS = [
+     ("section", "Select"), ("workflow_state", "Data"), ("work_instruction", "Text"),
+     ("breakdown_code", "Link"), ("requested_by", "Data"), ("document_date", "Date"),
+-    ("failure_date", "Datetime"), ("activity_log", "Table"),
++    ("failure_date", "Datetime"), ("job_report", "Table"),
+     ("completed_by", "Link"), ("completed_on", "Datetime"),
+ ]
+ 
+@@ -29,7 +29,7 @@ def document(section, state=None, old=None):
+     doc = Doc(section=section, workflow_state=state or initial, docstatus=0,
+               work_instruction="", breakdown_code="B1", requested_by="Operator",
+               document_date="2026-12-21", failure_date="2026-12-21 08:00:00",
+-              activity_log=[], completed_by=None, completed_on=None,
++              job_report=[], completed_by=None, completed_on=None,
+               meta=SimpleNamespace(fields=[SimpleNamespace(fieldname=n, fieldtype=t) for n, t in FIELDS]),
+               old=old)
+     if old:
+@@ -39,6 +39,11 @@ def document(section, state=None, old=None):
+     return doc
+ 
+ 
++def report(**values):
++    return _dict(date_started="2026-12-21 08:00:00", date_finished="2026-12-21 09:00:00",
++                 attended_by="Maintenance technician", remarks="", **values)
++
++
+ class Controls(TestCase):
+     def setUp(self):
+         self.patcher = patch.object(m, "frappe")
+@@ -86,10 +91,9 @@ class Controls(TestCase):
+                     maintenance = m.state_roles(section)["Active"]
+                     self.validate_as(active, maintenance)
+                     logged = document(section, "Active", active)
+-                    logged.activity_log.append(_dict(activity="Inspected and repaired", logged_by="forged", logged_on="2099-01-01"))
++                    logged.job_report.append(report(action_taken="Inspected and repaired"))
+                     self.validate_as(logged, maintenance)
+-                    self.assertEqual(logged.activity_log[0].logged_by, "maintenance@example.com")
+-                    self.assertEqual(logged.activity_log[0].logged_on, datetime(2026, 12, 21, 9))
++                    self.assertEqual(logged.job_report[0].attended_by, "Maintenance technician")
+                     completed = document(section, terminal, logged)
+                     self.validate_as(completed, maintenance)
+                     self.assertEqual(completed.completed_by, "maintenance@example.com")
+@@ -142,29 +146,25 @@ class Controls(TestCase):
+         for section in m.SECTION_ROUTES:
+             for state in (m.route_for(section)[1], "Submitted"):
+                 doc = document(section, state, document(section, state))
+-                doc.activity_log = [_dict(activity="Repair")]
++                doc.job_report = [report(action_taken="Repair")]
+                 with self.subTest(section=section, state=state), self.assertRaises(PermissionError):
+                     self.validate_as(doc, m.state_roles(section)[state])
+             active = self.active(section)
+             doc = document(section, "Active", active)
+-            doc.activity_log = [_dict(activity="Repair")]
++            doc.job_report = [report(action_taken="Repair")]
+             with self.assertRaises(PermissionError):
+                 self.validate_as(doc, "Maintenance - OTHER")
+ 
+-    def test_activity_history_cannot_be_changed_removed_or_reordered(self):
++    def test_job_report_can_be_completed_and_corrected_while_active(self):
+         active = self.active("MC - RM")
+-        logged = document("MC - RM", "Active", active)
+-        logged.activity_log = [_dict(name="row1", activity="First"), _dict(name="row2", activity="Second")]
+-        self.validate_as(logged, "Maintenance - MC")
+-        for mutation in ("text", "actor", "time", "delete", "reorder"):
+-            doc = document("MC - RM", "Active", logged)
+-            if mutation == "text": doc.activity_log[0].activity = "Changed"
+-            elif mutation == "actor": doc.activity_log[0].logged_by = "forged"
+-            elif mutation == "time": doc.activity_log[0].logged_on = "2000-01-01"
+-            elif mutation == "delete": doc.activity_log.pop()
+-            else: doc.activity_log.reverse()
+-            with self.subTest(mutation=mutation), self.assertRaises(PermissionError):
+-                self.validate_as(doc, "Maintenance - MC")
++        active.job_report = [_dict(date_started="2026-12-21 08:00:00", attended_by="Technician")]
++        doc = document("MC - RM", "Active", active)
++        doc.job_report[0].date_finished = "2026-12-21 09:00:00"
++        doc.job_report[0].action_taken = "Replaced bearing"
++        doc.job_report[0].remarks = "Test run passed"
++        self.validate_as(doc, "Maintenance - MC")
++        completed = document("MC - RM", "Completed", doc)
++        self.validate_as(completed, "Maintenance - MC")
+ 
+     def test_completion_requires_activity_and_terminal_jobs_cannot_change(self):
+         for terminal in m.TERMINAL_STATES:
+@@ -184,7 +184,7 @@ class Controls(TestCase):
+         doc.document_date = "2026-12-21"
+         doc.failure_date = "2026-12-21 08:00:00"
+         doc.creation = "2026-12-21 07:00:00"
+-        doc.activity_log = [_dict(activity="Checked")]
++        doc.job_report = [report(action_taken="Checked")]
+         self.validate_as(doc, "Maintenance - MC")
+         self.assertEqual(doc.docstatus, 1)
+         doc.requested_by = "Changed"
+@@ -235,7 +235,7 @@ class Controls(TestCase):
+ 
+     def test_direct_child_api_cannot_bypass_parent_activity_rules(self):
+         with self.assertRaises(PermissionError):
+-            m.protect_activity(_dict(doctype=m.ACTIVITY_DOCTYPE, activity="Forged update"))
++            m.protect_job_report(_dict(doctype=m.JOB_REPORT_DOCTYPE, parenttype=m.DOCTYPE, action_taken="Forged update"))
+ 
+     def test_motorpool_qc_location_aliases(self):
+         for label, expected in (("Guyong", "GUYONG - MOTORPOOL"), ("SMB", "GUYONG - MOTORPOOL"),
+@@ -301,3 +301,35 @@ class Controls(TestCase):
+             self.assertIsNone(m.motorpool_qc_section(strict=False))
+             with self.assertRaisesRegex(PermissionError, "Edsa - Motorpool"):
+                 m.motorpool_qc_section()
++
++    def test_job_report_requires_four_completed_fields_before_each_terminal(self):
++        active = self.active("MC - RM")
++        for terminal in m.TERMINAL_STATES:
++            for field in ("date_started", "date_finished", "attended_by", "action_taken"):
++                doc = document("MC - RM", terminal, active)
++                doc.job_report = [report(action_taken="Inspection")]
++                doc.job_report[0][field] = "   " if field in ("attended_by", "action_taken") else None
++                with self.subTest(terminal=terminal, field=field), self.assertRaises(ValidationError):
++                    self.validate_as(doc, "Maintenance - MC")
++
++    def test_job_report_rejects_reversed_dates_and_allows_same_time(self):
++        active = self.active("MC - RM")
++        doc = document("MC - RM", "Active", active)
++        doc.job_report = [report(action_taken="Inspection")]
++        doc.job_report[0].date_finished = "2026-12-21 07:00:00"
++        with self.assertRaisesRegex(ValidationError, "cannot be before"):
++            self.validate_as(doc, "Maintenance - MC")
++        doc.job_report[0].date_finished = doc.job_report[0].date_started
++        self.validate_as(doc, "Maintenance - MC")
++
++    def test_shared_asset_repair_child_writes_are_not_blocked(self):
++        m.protect_job_report(_dict(parenttype="Asset Repair", action_taken="Existing use"))
++        self.frappe.db.get_value.return_value = m.DOCTYPE
++        with self.assertRaises(PermissionError):
++            m.protect_job_report(_dict(name="existing-report", parenttype="Asset Repair"))
++
++    def test_item_inventory_classification_is_not_checked_on_save(self):
++        doc = document("MC - PRODUCTION")
++        doc.item = "EXISTING-ITEM"
++        self.validate_as(doc, "Production - MC")
++        self.frappe.db.get_value.assert_not_called()
+diff --git a/qcmc_logic/tests/test_maintenance_job_ui.cjs b/qcmc_logic/tests/test_maintenance_job_ui.cjs
+new file mode 100644
+index 0000000..8ab23ce
+--- /dev/null
++++ b/qcmc_logic/tests/test_maintenance_job_ui.cjs
+@@ -0,0 +1,79 @@
++const assert = require("node:assert/strict");
++const fs = require("node:fs");
++const path = require("node:path");
++const vm = require("node:vm");
++let events;
++const context = {
++    __: value => value,
++    frappe: {
++        ui: {form: {on: (doctype, handlers) => { events = handlers; }}},
++        user_roles: [],
++    },
++};
++vm.createContext(context);
++vm.runInContext(fs.readFileSync(path.join(__dirname, "../public/js/maintenance_job_order.js"), "utf8"), context);
++const route = {initial: "Draft", creator: "Production - STCLA", roles: {
++    Draft: "Production - STCLA", Submitted: "Production Foreman - STCLA",
++    Active: "Maintenance - STCLA", Completed: "Maintenance - STCLA", VOS: "Maintenance - STCLA",
++}};
++function form(state, isNew, section = "STA CLARA - PRODUCTION") {
++    const fields = ["section", "company", "work_instruction", "breakdown_code", "job_report", "completed_on"];
++    return {
++        doc: {section, workflow_state: state},
++        is_new: () => isNew,
++        maintenance_config: {routes: {"STA CLARA - PRODUCTION": route}},
++        meta: {fields: fields.map(fieldname => ({fieldname}))},
++        fields_dict: {}, properties: {}, queries: {},
++        set_query(field, callback) { this.queries[field] = callback; },
++        set_df_property(field, prop, value) { this.properties[field] = value; },
++        page: {set_indicator() {}},
++    };
++}
++context.frappe.user_roles = ["Production - STCLA"];
++for (const section of ["", "GUYONG - PRODUCTION"]) {
++    const frm = form("Draft", true, section);
++    events.refresh(frm);
++    assert.equal(frm.properties.section, 0, "New users must be able to choose their section");
++    assert.equal(frm.properties.job_report, 1);
++}
++context.frappe.user_roles = ["Maintenance - STCLA"];
++const active = form("Active", false);
++events.refresh(active);
++assert.equal(active.properties.job_report, 0);
++assert.equal(active.properties.work_instruction, 0);
++assert.equal(active.properties.company, 1);
++assert.equal(active.properties.section, 1);
++context.frappe.user_roles = ["Maintenance - MC"];
++const wrong = form("Active", false);
++events.refresh(wrong);
++assert.equal(wrong.properties.job_report, 1, "Wrong-site Maintenance must not encode Job Reports");
++context.frappe.user_roles = ["Maintenance - STCLA"];
++for (const state of ["Completed", "VOS"]) {
++    const frm = form(state, false);
++    events.refresh(frm);
++    assert.ok(Object.values(frm.properties).every(value => value === 1), "Terminal jobs must be read-only");
++}
++console.log("Maintenance Job Order UI controls: passed");
++(async () => {
++    context.frappe.call = async () => ({message: {
++        routes: {}, sections: [], motorpool_use_machine_shop: true,
++        motorpool_location_required: false,
++    }});
++    const frm = form("Draft", true, "");
++    let notice;
++    let button;
++    let destination;
++    frm.set_intro = text => { notice = text; };
++    frm.add_custom_button = (label, action) => { button = {label, action}; };
++    context.frappe.set_route = (...parts) => { destination = parts; };
++    await events.setup(frm);
++    const itemFilter = frm.queries.item().filters.custom_inventory_group;
++    assert.equal(itemFilter[0], "in");
++    assert.deepEqual(Array.from(itemFilter[1]), ["MACHINE", "MOULD"]);
++    assert.match(notice, /Machine Shop Job Request/);
++    assert.match(notice, /Edsa - Motorpool/);
++    assert.equal(button.label, "Machine Shop Job Request");
++    button.action();
++    assert.deepEqual(destination, ["List", "Machine Shop Job Request"]);
++    console.log("EDSA Machine Shop navigation: passed");
++})().catch(error => { console.error(error); process.exitCode = 1; });
+-- 
+2.53.0
+
