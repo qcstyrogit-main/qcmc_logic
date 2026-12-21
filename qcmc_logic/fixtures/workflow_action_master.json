@@ -354,7 +354,6 @@
   "workflow_action_name": "Submit for MC Maintenance Approval"
  },
  {
-  "docstatus": 0,
   "doctype": "Workflow Action Master",
   "name": "Submit for MC PPIC Approval",
   "workflow_action_name": "Submit for MC PPIC Approval"
@@ -448,5 +447,12 @@
   "doctype": "Workflow Action Master",
   "name": "Transfer",
   "workflow_action_name": "Transfer"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Workflow Action Master",
+  "modified": "2026-12-21 11:35:00.246006",
+  "name": "VOS",
+  "workflow_action_name": "VOS"
  }
 ]

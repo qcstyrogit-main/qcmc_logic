@@ -1,102 +1,64 @@
-# Maintenance Job Order roles and workflow
+# Maintenance Job Order revised workflow
 
-The existing Maintenance Job module is `Maintenance Job Order`. Its custom
-DocType JSON is in `qcmc_logic/fixtures/doctype.json`; its controller hooks and
-migration setup are in `qcmc_logic/customs/maintenance_job_order.py`; its client
-script is `qcmc_logic/public/js/maintenance_job_order.js`.
+Maintenance Job Order is the maintenance transaction. This change does not create Asset Repair records or alter its separate workflow.
 
-Existing fields are reused: `section`, `work_instruction` (the closest existing
-field to “work done”), and `breakdown_code`. There is no separate location field;
-location is derived from the section. `section` previously linked to
-`Job Request Section`, which is a role-profile mapping rather than a section
-master. It now uses a Select with the six requested values. Historical stored
-values remain in the options and are not rewritten. Case variants of supported
-sections are accepted. Other historical values require a deliberate data repair
-before those records can follow a section route. The section is immutable after
-creation to prevent changing approval routes.
+Production sections follow Draft → Submitted → Active → Completed or VOS. RM and Motorpool sections start directly at Submitted, then follow Active → Completed or VOS. VOS means **Valid Out of Service** and is a separate terminal result.
 
-The idempotent patch `setup_maintenance_job_section_workflows` installs all 11
-roles, workflow states/actions, six section routes in the existing workflow, and permissions.
-Existing before/after-migrate hooks also reconcile the configuration after fixture
-sync. Old workflows are deactivated, not deleted.
+Each role in the following table owns entry into its status. Production creates Draft; a foreman performs Submit; matching Maintenance performs Activate. RM and Motorpool create Submitted directly. Only matching Maintenance can append work activities while Active and select Complete or VOS.
 
-`Maintenance Job Order Approval` is updated in place and is the only active
-workflow for this DocType. Its transitions have section conditions for all six
-routes. No separate section workflows or “Maintenance Job Order flow” are created.
-Controller validation enforces the section's state owner on saves and transitions.
-The existing workflow API override delegates Maintenance Job Orders to a handler
-that preserves legacy submitted `docstatus`. New jobs retain `docstatus=0` through
-all four business states. These state names do not trigger Frappe submission.
-Legacy records retain their document status.
+| Section | Initial state / creator | Submit to Submitted | Activate / activity / Complete / VOS |
+| --- | --- | --- | --- |
+| GUYONG - PRODUCTION | Draft / Production - SMB | Production Foreman - SMB | Maintenance - SMB |
+| STA CLARA - PRODUCTION | Draft / Production - STCLA | Production Foreman - STCLA | Maintenance - STCLA |
+| MC - PRODUCTION | Draft / Production - MC | Production Foreman - MC | Maintenance - MC |
+| MC - RM | Submitted / RM - MC | Already Submitted | Maintenance - MC |
+| GUYONG - RM | Submitted / RM - SMB | Already Submitted | Maintenance - SMB |
+| STA CLARA - RM | Submitted / RM - STCLA | Already Submitted | Maintenance - STCLA |
+| MC - MOTORPOOL | Submitted / Motorpool_PR_MC_lv1 | Already Submitted | Maintenance - MC |
+| GUYONG - MOTORPOOL | Submitted / Motorpool_PR_QC_lv1 | Already Submitted | Maintenance - SMB |
+| STA CLARA - MOTORPOOL | Submitted / Motorpool_PR_QC_lv1 | Already Submitted | Maintenance - STCLA |
 
-All listed roles can read/write at DocType level; only Draft owners can create.
-Controller rules restrict actual writing to the owner of the current section and
-state. No DocType role has delete or cancel permission. The new roles also receive
-read/select access to Breakdown List for the existing link field. Existing unrelated
-permissions are retained; the controller rules apply to those users too, including
-Administrator unless assigned the required business role.
+## Controls and assumptions
 
-Approved saves allow only `work_instruction` and `breakdown_code`, for matching
-location Maintenance users. Entering Approved and leaving Approved permit only
-the workflow-state change; entering is authorized by the Submitted owner and
-leaving by the matching Maintenance role. Neither transition permits simultaneous
-business-field edits. Framework-managed modified timestamps are excluded from
-business-field comparisons. Child-table content is also compared.
+- The existing Section field distinguishes SMB/Guyong, STCLA/Sta Clara, and MC. For `Motorpool_PR_QC_lv1`, the destination is automatically derived from the authenticated requestor's active Employee `custom_location`, falling back to User `location` only when no employee location is available. Guyong/SMB maps to GUYONG - MOTORPOOL, and Sta. Clara/STCLA maps to STA CLARA - MOTORPOOL. Only that destination is offered; API creation at the other site is rejected. Missing, unsupported or conflicting locations block Motorpool QC creation with a clear setup message. EDSA Motorpool requests use the existing Machine Shop Job Request module, section `Edsa - Motorpool`; no Maintenance - EDSA role or Maintenance Job Order route is retained. The form provides a notice and navigation button, and the backend refuses EDSA Motorpool creation in Maintenance Job Order. Existing Machine Shop Job Request permissions and Role Profile/Job Request Section authorization still apply. Existing saved jobs retain their section. No Request Flow field is added.
+- New jobs start in the configured section state. Frappe assumes a single first workflow state. A narrowly scoped instance validator, bound by `before_validate`, permits authorized new RM/Motorpool jobs to start Submitted; ordinary production and existing-document validation still use the native validator.
+- All new business states retain Frappe `docstatus=0`. Existing `docstatus=1` records retain that status. Maintenance receives Submit permission because Frappe requires it to update legacy submitted documents; the controller rejects direct document-status changes.
+- Roles and ordered transitions are enforced for both workflow actions and direct document/API saves. The role entering the destination state performs the transition. Editing without a transition requires the current state's role.
+- Section is immutable after creation. Request details must be saved separately before advancing to Submitted or Active. Active permits edits only to Work Instruction, Breakdown Code, and new Activity Log rows. Activity entries are append-only and receive server-controlled user/time values. Direct child-document writes are blocked; activity creation APIs must go through the parent so its role and state checks execute.
+- Completed and VOS require at least one work activity. Both record the decision user/time and are read-only. No rejection, cancellation, reopening, additional approval, or Closed state is introduced.
+- Version tracking remains enabled. A Workflow comment records every status change, including direct API saves and initial creation, with the comment's author/time.
+- The role setup reconciles both DocPerm and overriding Custom DocPerm for Maintenance Job Order. Roles are seeded if absent; no users are automatically assigned roles. Existing unrelated role assignments and permissions on other transactions are preserved.
+- The Approved state is removed. The migration maps existing Approved jobs to Submitted so Maintenance must explicitly activate them; existing RM/Motorpool Draft jobs become Submitted. Every migration status change is recorded. Existing Active jobs and their status are preserved.
 
-## Deployment and automated checks
+## Implementation
 
-Run from the bench directory on the target site:
+- `qcmc_logic/customs/maintenance_job_order.py`: section/role configuration, native workflow, initial-state compatibility, backend controls, activity validation, completion metadata, permissions, audit comments, and form configuration API.
+- `qcmc_logic/public/js/maintenance_job_order.js`: server-provided section choices and roles, initial-state selection, status indicators, active work-log editing and terminal read-only controls. Section remains selectable on new jobs even before a route exists.
+- `qcmc_logic/hooks.py`: before-validation preparation, validation of legacy updates, transition audit and cancellation guard.
+- `qcmc_logic/patches/revise_maintenance_job_workflow.py`: setup and legacy-state migration; registered in patches.txt. `remove_edsa_motorpool_maintenance_route` reconciles the intended routes and retires the cancelled EDSA maintenance role.
+- Targeted fixtures: Maintenance Job Order, Maintenance Job Activity, Maintenance Job Order Approval, related permissions, and missing role/state/action definitions. Other fixture records are preserved.
+
+## Verification
 
 ```sh
-bench --site <site> migrate
-bench build --app qcmc_logic
-bench --site <site> clear-cache
-```
-
-Run focused isolated controller checks from the app directory:
-
-```sh
-python3 -m unittest discover -s qcmc_logic/tests -p test_maintenance_job_controls.py
+/home/qcmc_admin/frappe-bench/env/bin/python -m unittest qcmc_logic.tests.test_maintenance_job_controls -v
+node qcmc_logic/tests/test_maintenance_job_ui.cjs
 node --check qcmc_logic/public/js/maintenance_job_order.js
 ```
 
-The isolated tests exercise all six routes, state owners, forward transitions,
-wrong-location roles, Approved permitted/forbidden changes, section swaps,
-skipped states, and legacy submitted Approved edits. The setup was applied to `erp.qcstyro.local` and repeated successfully. Full migrate and
-browser/API verification are still required; these tests do not simulate Frappe's
-entire persistence layer.
+Twenty-two focused tests cover all nine routes and both terminal results, initial states, destination-role checks, skipped/reverse transitions, immutable sections, append-only work history, server-controlled attribution/completion metadata, normalized dates, legacy document status, native initial-state compatibility transition audit and direct child-API protection.
 
-## Manual checklist
+Additional rollback-only live checks verified auto-routing with no posted section and rejection of wrong-site creation for both Guyong and Sta. Clara, using simulated User Location values without changing user profiles.
 
-Use separate test users with only the roles required for each step. Run the
-complete Draft → Submitted → Approved → Active flow for every row:
+The JavaScript controls test covers new-section selection, correct/wrong-site activity access and read-only terminal jobs.
 
-| Section | Draft editor / Submit | Submitted editor / Approve | Approved editor / Activate | Active editor |
-| --- | --- | --- | --- | --- |
-| GUYONG - PRODUCTION | Production Encoder - SMB | Production Foreman - SMB | Maintenance - SMB | Maintenance - SMB |
-| STA CLARA - PRODUCTION | Production Encoder - STCLA | Production Foreman - STCLA | Maintenance - STCLA | Maintenance - STCLA |
-| MC - PRODUCTION | Production Foreman - MC | Production Foreman - MC | Maintenance - MC | Maintenance - MC |
-| MC - RM | RM - MC | RM - MC | Maintenance - MC | Maintenance - MC |
-| GUYONG - RM | RM - SMB | RM - SMB | Maintenance - SMB | Maintenance - SMB |
-| STA CLARA - RM | RM - STCLA | RM - STCLA | Maintenance - STCLA | Maintenance - STCLA |
+The setup was applied to `erp.qcstyro.local`. Eighteen rollback-only database scenarios exercised every route to both Completed and VOS through the installed workflow API, including full JSON work-log saves and terminal edit rejection. No test orders were retained; the existing Active order was preserved. Effective permissions were separately evaluated for all 14 business roles. Tests simulate roles within the verification process; browser testing with assigned end-user accounts remains a follow-up.
 
-For each row:
+## User acceptance
 
-- [ ] Draft owner can create/save/Submit; other roles cannot create for that section.
-- [ ] Submitted owner can save/Approve; Draft owner cannot edit or advance unless also assigned that role.
-- [ ] Approved matching Maintenance user can save work instruction and breakdown code.
-- [ ] Every other Approved field is read-only, including section, dates, item, company, and requested by.
-- [ ] API saves changing any other Approved field raise PermissionError; verify section changes and child-table edits where present.
-- [ ] Both other-location Maintenance roles see every Approved field read-only and cannot save or Activate via API.
-- [ ] Production/RM users cannot edit either Approved exception field or Activate via UI/API.
-- [ ] Matching Maintenance user can Activate without modifying other fields; Active edits require that same location's Maintenance role.
-- [ ] Reverse transitions, state skipping, direct submission/cancellation, and changing section after creation are rejected.
-- [ ] A user holding a wrong-location Maintenance role plus a Production/RM role remains blocked in Approved.
-
-Migration checks:
-
-- [ ] All 11 roles exist, with no duplicates; roles/workflow configuration remains stable after a second migrate.
-- [ ] `Maintenance Job Order Approval` is the only active workflow, with 18 section-conditioned transitions; other pre-existing workflows remain present but inactive.
-- [ ] Existing record values/custom fields remain intact. Test a legacy `docstatus=1` Approved record: matching Maintenance can edit the two exception fields and Activate without changing docstatus.
-- [ ] Existing historical sections remain visible; unsupported historical values are identified for data repair.
-- [ ] No role has Maintenance Job Order delete permission.
+1. Assign the table's roles to the actual requester, foreman and maintenance users or their role profiles.
+2. Configure the location of Motorpool QC requestors on their active Employee record (preferred) or User record. Six of the eight enabled Motorpool QC users now have locations copied from unique active employee full-name matches: two Guyong and four EDSA. The remaining two require confirmed locations. EDSA users should use Machine Shop Job Request and its existing profile mapping; their locations are not changed to another site. Refresh the form. Verify that new users can choose an eligible section and that RM/Motorpool requests save directly as Submitted.
+3. Verify foreman-only Submit and location Maintenance-only Activate.
+4. While Active, add a description to Activity Log and save. Confirm the user/time is stamped and earlier entries cannot be changed or removed.
+5. Verify Complete and VOS independently, including the required activity and terminal read-only behavior.
+6. Confirm wrong-location users cannot edit work logs or execute actions through Desk or the API.
