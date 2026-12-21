@@ -454,5 +454,10 @@
   "modified": "2026-12-21 11:35:00.246006",
   "name": "VOS",
   "workflow_action_name": "VOS"
+ },
+ {
+  "doctype": "Workflow Action Master",
+  "name": "Tag as Active",
+  "workflow_action_name": "Tag as Active"
  }
 ]

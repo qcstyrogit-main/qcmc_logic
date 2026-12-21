@@ -1,5 +1,8 @@
 frappe.ui.form.on("Maintenance Job Order", {
     async setup(frm) {
+        frm.set_query("item", () => ({
+            filters: { custom_inventory_group: ["in", ["MACHINE", "MOULD"]] },
+        }));
         const response = await frappe.call({
             method: "qcmc_logic.customs.maintenance_job_order.get_form_config",
         });
@@ -53,18 +56,10 @@ function maintenance_job_edit_control(frm) {
         // Keep Section selectable before a route exists; never lock new users out.
         let locked = df.fieldname === "section" && frm.is_new() ? false : !can_edit;
         if (df.fieldname === "section" && !frm.is_new()) locked = true;
-        if (state === "Active" && !["work_instruction", "breakdown_code", "activity_log"].includes(df.fieldname)) locked = true;
-        if (df.fieldname === "activity_log" && (frm.is_new() || state !== "Active")) locked = true;
+        if (state === "Active" && !["work_instruction", "breakdown_code", "job_report"].includes(df.fieldname)) locked = true;
+        if (df.fieldname === "job_report" && (frm.is_new() || state !== "Active")) locked = true;
         frm.set_df_property(df.fieldname, "read_only", locked ? 1 : frm._maintenance_read_only[df.fieldname]);
     });
-    const grid = frm.fields_dict.activity_log?.grid;
-    if (grid) {
-        grid.cannot_delete_rows = true;
-        // Persisted entries are immutable. Maintenance may append new entries.
-        grid.grid_rows?.forEach((row) => {
-            if (row.doc.logged_on) row.toggle_editable("activity", false);
-        });
-    }
     const colors = {Draft: "orange", Submitted: "blue", Active: "green", Completed: "green", VOS: "purple"};
     frm.page.set_indicator(state === "VOS" ? __("VOS — Valid Out of Service") : __(state), colors[state] || "gray");
 }

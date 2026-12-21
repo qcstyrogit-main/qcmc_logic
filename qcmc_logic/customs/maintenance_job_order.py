@@ -8,7 +8,8 @@ from frappe.utils import get_datetime, getdate, now_datetime
 
 DOCTYPE = "Maintenance Job Order"
 BREAKDOWN_LIST_DOCTYPE = "Breakdown List"
-ACTIVITY_DOCTYPE = "Maintenance Job Activity"
+JOB_REPORT_DOCTYPE = "Job Report"
+JOB_REPORT_DEPENDENCY = 'eval:!doc.__islocal && ["Active", "Completed", "VOS"].includes(doc.workflow_state)'
 WORKFLOW_NAME = "Maintenance Job Order Approval"
 MAINTENANCE_ROLES = {"SMB": "Maintenance - SMB", "STCLA": "Maintenance - STCLA", "MC": "Maintenance - MC"}
 # location, initial state, creator role, Submitted role
@@ -25,9 +26,9 @@ SECTION_ROUTES = {
 }
 STATES = ("Draft", "Submitted", "Active", "Completed", "VOS")
 TERMINAL_STATES = {"Completed", "VOS"}
-ACTIONS = {"Submit": ("Draft", "Submitted"), "Activate": ("Submitted", "Active"),
+ACTIONS = {"Submit": ("Draft", "Submitted"), "Tag as Active": ("Submitted", "Active"),
            "Complete": ("Active", "Completed"), "VOS": ("Active", "VOS")}
-ACTIVE_FIELDS = {"work_instruction", "breakdown_code", "activity_log"}
+ACTIVE_FIELDS = {"work_instruction", "breakdown_code", "job_report"}
 SYSTEM_FIELDS = {"completed_by", "completed_on"}
 LAYOUT_FIELDS = {"Section Break", "Column Break", "Tab Break", "HTML", "Button"}
 
@@ -122,8 +123,8 @@ def _changed_fields(doc, old):
         if field.fieldtype in LAYOUT_FIELDS:
             continue
         if field.fieldtype in ("Table", "Table MultiSelect"):
-            if field.fieldname == "activity_log":
-                continue  # Validated independently, including append-only rules.
+            if field.fieldname == "job_report":
+                continue  # Validated independently, including date and completion rules.
             def rows(value):
                 return [{k: str(v) for k, v in row.as_dict().items()
                          if k not in {"modified", "modified_by"}} for row in (value or [])]
@@ -140,27 +141,37 @@ def _changed_fields(doc, old):
     return changed
 
 
-def _activity_values(row):
-    return (row.get("name"), row.get("activity"), row.get("logged_by"),
-            _value(row.get("logged_on"), "Datetime"))
+def _report_values(rows):
+    return [(row.get("name"), _value(row.get("date_started"), "Datetime"),
+             _value(row.get("date_finished"), "Datetime"),
+             _value(row.get("attended_by")), _value(row.get("action_taken")),
+             _value(row.get("remarks"))) for row in (rows or [])]
 
 
-def _validate_activity(doc, old):
-    previous = (old.get("activity_log") or []) if old else []
-    rows = doc.get("activity_log") or []
-    if len(rows) < len(previous) or any(_activity_values(a) != _activity_values(b)
-                                       for a, b in zip(previous, rows)):
-        frappe.throw("Activity logs are append-only; existing entries cannot be changed or removed.", frappe.PermissionError)
-    additions = rows[len(previous):]
-    if additions and (not old or old.workflow_state != "Active"):
-        frappe.throw("Activity logs can be created only while the job is Active.", frappe.PermissionError)
-    if additions:
+def _validate_job_reports(doc, old):
+    previous = (old.get("job_report") or []) if old else []
+    rows = doc.get("job_report") or []
+    changed = _report_values(rows) != _report_values(previous)
+    if changed and (not old or old.workflow_state != "Active"):
+        frappe.throw("Job Reports can be encoded or changed only while the job is Active.", frappe.PermissionError)
+    if changed:
         _require_role(state_roles(old.section)["Active"])
-    for row in additions:
-        if not (row.get("activity") or "").strip():
-            frappe.throw("Enter the work performed in each activity log entry.", frappe.ValidationError)
-        row.logged_by = frappe.session.user
-        row.logged_on = now_datetime()
+    for index, row in enumerate(rows, 1):
+        start, finish = row.get("date_started"), row.get("date_finished")
+        if finish and not start:
+            frappe.throw(f"Job Report row {index}: enter Date Started before Date Finished.", frappe.ValidationError)
+        if start and finish and get_datetime(finish) < get_datetime(start):
+            frappe.throw(f"Job Report row {index}: Date Finished cannot be before Date Started.", frappe.ValidationError)
+    if doc.workflow_state in TERMINAL_STATES:
+        if not rows:
+            frappe.throw("Encode at least one Job Report before marking Completed or VOS.", frappe.ValidationError)
+        for index, row in enumerate(rows, 1):
+            missing = [label for field, label in (
+                ("date_started", "Date Started"), ("date_finished", "Date Finished"),
+                ("attended_by", "Attended By"), ("action_taken", "Action Taken"),
+            ) if not str(row.get(field) or "").strip()]
+            if missing:
+                frappe.throw(f"Job Report row {index}: complete {', '.join(missing)} before Completed or VOS.", frappe.ValidationError)
 
 
 def validate(doc, method=None):
@@ -183,7 +194,7 @@ def validate(doc, method=None):
     elif current != target:
         valid = (current, target) in ACTIONS.values() and not (current == "Draft" and route[1] != "Draft")
         if not valid:
-            frappe.throw("Only Submit, Activate, Complete or VOS in the configured sequence is allowed.", frappe.PermissionError)
+            frappe.throw("Only Submit, Tag as Active, Complete or VOS in the configured sequence is allowed.", frappe.PermissionError)
         _require_role(state_roles(old.section)[target])
     else:
         _require_role(state_roles(old.section)[current])
@@ -195,13 +206,11 @@ def validate(doc, method=None):
         if current != target:
             allowed = ACTIVE_FIELDS if current == "Active" else set()
         if allowed is not None and changed - allowed - {"workflow_state"}:
-            frappe.throw("Save request details before advancing. Active jobs allow only work instructions, breakdown code and activity entries.", frappe.PermissionError)
+            frappe.throw("Save request details before advancing. Active jobs allow only work instructions, breakdown code and Job Reports.", frappe.PermissionError)
     elif any(doc.get(field) for field in SYSTEM_FIELDS):
         frappe.throw("Completion user and time are maintained by the server.", frappe.PermissionError)
-    _validate_activity(doc, old)
+    _validate_job_reports(doc, old)
     if target in TERMINAL_STATES:
-        if not doc.get("activity_log"):
-            frappe.throw("Record an activity log before completing the job or marking it VOS.", frappe.ValidationError)
         doc.completed_by = frappe.session.user
         doc.completed_on = now_datetime()
     doc.workflow_state = target
@@ -216,10 +225,13 @@ def record_transition(doc, method=None):
         doc.add_comment("Workflow", f"{source or 'New'} → {doc.workflow_state}")
 
 
-def protect_activity(doc, method=None):
-    # Parent saves persist child rows without document hooks. Direct child APIs
-    # must not bypass the parent's role, status and append-only checks.
-    frappe.throw("Update activities through Maintenance Job Order; existing entries are append-only.", frappe.PermissionError)
+def protect_job_report(doc, method=None):
+    # Job Report is shared with Asset Repair. Scope this guard to MJO rows,
+    # including stored parents, so posting a different parent cannot bypass it.
+    stored_parent = (frappe.db.get_value(doc.get("doctype") or JOB_REPORT_DOCTYPE, doc.name, "parenttype")
+                     if doc.get("name") else None)
+    if doc.get("parenttype") == DOCTYPE or stored_parent == DOCTYPE:
+        frappe.throw("Update Job Reports through Maintenance Job Order.", frappe.PermissionError)
 
 
 def block_cancel(doc, method=None):
@@ -254,19 +266,45 @@ def _permission(role, *, create=0, delete=0, submit=0, cancel=0, amend=0):
             "import": 0, "print": 1, "email": 1, "report": 1, "export": 1, "share": 0}
 
 
-def _ensure_activity_doctype():
-    fields = [_field("activity", "Activity / Work Performed", "Small Text", reqd=1, in_list_view=1),
-              _field("logged_by", "Logged By", "Link", options="User", read_only=1, in_list_view=1),
-              _field("logged_on", "Logged On", "Datetime", read_only=1, in_list_view=1)]
-    dt = (frappe.get_doc("DocType", ACTIVITY_DOCTYPE) if frappe.db.exists("DocType", ACTIVITY_DOCTYPE)
+def _ensure_job_report_doctype():
+    # Keep these shared DocType fields optional. MJO validates complete reports
+    # before its terminal transitions; unrelated Asset Repair rows are unchanged.
+    fields = [
+        _field("date_started", "Date Started", "Datetime", in_list_view=1),
+        _field("date_finished", "Date Finished", "Datetime", in_list_view=1),
+        _field("attended_by", "Attended By", "Data", in_list_view=1),
+        _field("action_taken", "Action Taken", "Small Text", in_list_view=1),
+        _field("remarks", "Remarks", "Small Text"),
+    ]
+    dt = (frappe.get_doc("DocType", JOB_REPORT_DOCTYPE) if frappe.db.exists("DocType", JOB_REPORT_DOCTYPE)
           else frappe.new_doc("DocType"))
-    dt.update({"name": ACTIVITY_DOCTYPE, "module": "Assets", "custom": 1, "istable": 1})
+    dt.update({"name": JOB_REPORT_DOCTYPE, "module": "Assets", "custom": 1, "istable": 1})
     dt.set("fields", fields)
     dt.save(ignore_permissions=True)
 
 
+def ensure_job_report_layout(doctype):
+    """Start a full-width section before the report grid, outside details_column."""
+    if not any(row.fieldname == "job_report" for row in doctype.fields):
+        return False
+    before = [(row.fieldname, row.fieldtype, row.depends_on) for row in doctype.fields]
+    section = next((row for row in doctype.fields if row.fieldname == "job_report_section"), None)
+    if section is None:
+        section = doctype.append("fields", _field("job_report_section", None, "Section Break"))
+    section.fieldtype = "Section Break"
+    report = next(row for row in doctype.fields if row.fieldname == "job_report")
+    section.depends_on = JOB_REPORT_DEPENDENCY
+    report.depends_on = JOB_REPORT_DEPENDENCY
+    rows = [row for row in doctype.fields if row.fieldname not in {"job_report_section", "job_report"}]
+    rows.extend([section, report])
+    doctype.set("fields", rows)
+    for index, row in enumerate(doctype.fields, 1):
+        row.idx = index
+    return before != [(row.fieldname, row.fieldtype, row.depends_on) for row in doctype.fields]
+
+
 def ensure_maintenance_job_order():
-    _ensure_activity_doctype()
+    _ensure_job_report_doctype()
     _ensure_breakdown_list()
     roles = sorted({role for section in SECTION_ROUTES for role in state_roles(section).values() if role})
     creators = {route[2] for route in SECTION_ROUTES.values()}
@@ -289,13 +327,15 @@ def ensure_maintenance_job_order():
         _field("date_needed", "Date Needed", "Datetime", reqd=1),
         _field("breakdown_code", "Breakdown Code", "Link", options=BREAKDOWN_LIST_DOCTYPE, reqd=1, allow_on_submit=1),
         _field("work_instruction", "Work Instruction", "Text", allow_on_submit=1),
-        _field("activity_log", "Activity Log", "Table", options=ACTIVITY_DOCTYPE, allow_on_submit=1, description="Record work performed while Active. VOS means Valid Out of Service."),
+        _field("job_report_section", None, "Section Break"),
+        _field("job_report", "Job Report", "Table", options=JOB_REPORT_DOCTYPE, allow_on_submit=1, description="Encode at least one complete report before Completed or VOS (Valid Out of Service)."),
         _field("completed_by", "Completed / VOS By", "Link", options="User", read_only=1, allow_on_submit=1, no_copy=1),
         _field("completed_on", "Completed / VOS On", "Datetime", read_only=1, allow_on_submit=1, no_copy=1),
         _field("amended_from", "Amended From", "Link", options=DOCTYPE, read_only=1, no_copy=1),
     ]
     if frappe.db.exists("DocType", DOCTYPE):
         dt = frappe.get_doc("DocType", DOCTYPE)
+        dt.set("fields", [row for row in dt.fields if row.fieldname != "activity_log"])
         for field in fields:
             existing = next((row for row in dt.fields if row.fieldname == field["fieldname"]), None)
             if existing:
@@ -307,6 +347,7 @@ def ensure_maintenance_job_order():
         dt.update({"name": DOCTYPE, "module": "Assets", "custom": 1,
                    "autoname": "naming_series:", "is_submittable": 1, "track_changes": 1})
         dt.set("fields", fields)
+    ensure_job_report_layout(dt)
     dt.track_changes = 1
     dt.set("permissions", [dict(permission) for permission in permissions])
     dt.save(ignore_permissions=True)
@@ -391,6 +432,8 @@ def _ensure_workflow():
 
 
 def apply_workflow(doc, action):
+    if action == "Activate":  # Keep existing API callers compatible with the caption change.
+        action = "Tag as Active"
     data = frappe.parse_json(doc) if isinstance(doc, str) else doc
     current = frappe.get_doc(DOCTYPE, data.get("name"))
     current.check_permission("read")

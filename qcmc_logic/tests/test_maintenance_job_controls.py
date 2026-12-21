@@ -11,7 +11,7 @@ from qcmc_logic.customs import maintenance_job_order as m
 FIELDS = [
     ("section", "Select"), ("workflow_state", "Data"), ("work_instruction", "Text"),
     ("breakdown_code", "Link"), ("requested_by", "Data"), ("document_date", "Date"),
-    ("failure_date", "Datetime"), ("activity_log", "Table"),
+    ("failure_date", "Datetime"), ("job_report", "Table"),
     ("completed_by", "Link"), ("completed_on", "Datetime"),
 ]
 
@@ -29,7 +29,7 @@ def document(section, state=None, old=None):
     doc = Doc(section=section, workflow_state=state or initial, docstatus=0,
               work_instruction="", breakdown_code="B1", requested_by="Operator",
               document_date="2026-12-21", failure_date="2026-12-21 08:00:00",
-              activity_log=[], completed_by=None, completed_on=None,
+              job_report=[], completed_by=None, completed_on=None,
               meta=SimpleNamespace(fields=[SimpleNamespace(fieldname=n, fieldtype=t) for n, t in FIELDS]),
               old=old)
     if old:
@@ -37,6 +37,11 @@ def document(section, state=None, old=None):
             if key not in {"old", "meta", "workflow_state"}:
                 doc[key] = deepcopy(value)
     return doc
+
+
+def report(**values):
+    return _dict(date_started="2026-12-21 08:00:00", date_finished="2026-12-21 09:00:00",
+                 attended_by="Maintenance technician", remarks="", **values)
 
 
 class Controls(TestCase):
@@ -86,10 +91,9 @@ class Controls(TestCase):
                     maintenance = m.state_roles(section)["Active"]
                     self.validate_as(active, maintenance)
                     logged = document(section, "Active", active)
-                    logged.activity_log.append(_dict(activity="Inspected and repaired", logged_by="forged", logged_on="2099-01-01"))
+                    logged.job_report.append(report(action_taken="Inspected and repaired"))
                     self.validate_as(logged, maintenance)
-                    self.assertEqual(logged.activity_log[0].logged_by, "maintenance@example.com")
-                    self.assertEqual(logged.activity_log[0].logged_on, datetime(2026, 12, 21, 9))
+                    self.assertEqual(logged.job_report[0].attended_by, "Maintenance technician")
                     completed = document(section, terminal, logged)
                     self.validate_as(completed, maintenance)
                     self.assertEqual(completed.completed_by, "maintenance@example.com")
@@ -142,29 +146,25 @@ class Controls(TestCase):
         for section in m.SECTION_ROUTES:
             for state in (m.route_for(section)[1], "Submitted"):
                 doc = document(section, state, document(section, state))
-                doc.activity_log = [_dict(activity="Repair")]
+                doc.job_report = [report(action_taken="Repair")]
                 with self.subTest(section=section, state=state), self.assertRaises(PermissionError):
                     self.validate_as(doc, m.state_roles(section)[state])
             active = self.active(section)
             doc = document(section, "Active", active)
-            doc.activity_log = [_dict(activity="Repair")]
+            doc.job_report = [report(action_taken="Repair")]
             with self.assertRaises(PermissionError):
                 self.validate_as(doc, "Maintenance - OTHER")
 
-    def test_activity_history_cannot_be_changed_removed_or_reordered(self):
+    def test_job_report_can_be_completed_and_corrected_while_active(self):
         active = self.active("MC - RM")
-        logged = document("MC - RM", "Active", active)
-        logged.activity_log = [_dict(name="row1", activity="First"), _dict(name="row2", activity="Second")]
-        self.validate_as(logged, "Maintenance - MC")
-        for mutation in ("text", "actor", "time", "delete", "reorder"):
-            doc = document("MC - RM", "Active", logged)
-            if mutation == "text": doc.activity_log[0].activity = "Changed"
-            elif mutation == "actor": doc.activity_log[0].logged_by = "forged"
-            elif mutation == "time": doc.activity_log[0].logged_on = "2000-01-01"
-            elif mutation == "delete": doc.activity_log.pop()
-            else: doc.activity_log.reverse()
-            with self.subTest(mutation=mutation), self.assertRaises(PermissionError):
-                self.validate_as(doc, "Maintenance - MC")
+        active.job_report = [_dict(date_started="2026-12-21 08:00:00", attended_by="Technician")]
+        doc = document("MC - RM", "Active", active)
+        doc.job_report[0].date_finished = "2026-12-21 09:00:00"
+        doc.job_report[0].action_taken = "Replaced bearing"
+        doc.job_report[0].remarks = "Test run passed"
+        self.validate_as(doc, "Maintenance - MC")
+        completed = document("MC - RM", "Completed", doc)
+        self.validate_as(completed, "Maintenance - MC")
 
     def test_completion_requires_activity_and_terminal_jobs_cannot_change(self):
         for terminal in m.TERMINAL_STATES:
@@ -184,7 +184,7 @@ class Controls(TestCase):
         doc.document_date = "2026-12-21"
         doc.failure_date = "2026-12-21 08:00:00"
         doc.creation = "2026-12-21 07:00:00"
-        doc.activity_log = [_dict(activity="Checked")]
+        doc.job_report = [report(action_taken="Checked")]
         self.validate_as(doc, "Maintenance - MC")
         self.assertEqual(doc.docstatus, 1)
         doc.requested_by = "Changed"
@@ -235,7 +235,7 @@ class Controls(TestCase):
 
     def test_direct_child_api_cannot_bypass_parent_activity_rules(self):
         with self.assertRaises(PermissionError):
-            m.protect_activity(_dict(doctype=m.ACTIVITY_DOCTYPE, activity="Forged update"))
+            m.protect_job_report(_dict(doctype=m.JOB_REPORT_DOCTYPE, parenttype=m.DOCTYPE, action_taken="Forged update"))
 
     def test_motorpool_qc_location_aliases(self):
         for label, expected in (("Guyong", "GUYONG - MOTORPOOL"), ("SMB", "GUYONG - MOTORPOOL"),
@@ -301,3 +301,35 @@ class Controls(TestCase):
             self.assertIsNone(m.motorpool_qc_section(strict=False))
             with self.assertRaisesRegex(PermissionError, "Edsa - Motorpool"):
                 m.motorpool_qc_section()
+
+    def test_job_report_requires_four_completed_fields_before_each_terminal(self):
+        active = self.active("MC - RM")
+        for terminal in m.TERMINAL_STATES:
+            for field in ("date_started", "date_finished", "attended_by", "action_taken"):
+                doc = document("MC - RM", terminal, active)
+                doc.job_report = [report(action_taken="Inspection")]
+                doc.job_report[0][field] = "   " if field in ("attended_by", "action_taken") else None
+                with self.subTest(terminal=terminal, field=field), self.assertRaises(ValidationError):
+                    self.validate_as(doc, "Maintenance - MC")
+
+    def test_job_report_rejects_reversed_dates_and_allows_same_time(self):
+        active = self.active("MC - RM")
+        doc = document("MC - RM", "Active", active)
+        doc.job_report = [report(action_taken="Inspection")]
+        doc.job_report[0].date_finished = "2026-12-21 07:00:00"
+        with self.assertRaisesRegex(ValidationError, "cannot be before"):
+            self.validate_as(doc, "Maintenance - MC")
+        doc.job_report[0].date_finished = doc.job_report[0].date_started
+        self.validate_as(doc, "Maintenance - MC")
+
+    def test_shared_asset_repair_child_writes_are_not_blocked(self):
+        m.protect_job_report(_dict(parenttype="Asset Repair", action_taken="Existing use"))
+        self.frappe.db.get_value.return_value = m.DOCTYPE
+        with self.assertRaises(PermissionError):
+            m.protect_job_report(_dict(name="existing-report", parenttype="Asset Repair"))
+
+    def test_item_inventory_classification_is_not_checked_on_save(self):
+        doc = document("MC - PRODUCTION")
+        doc.item = "EXISTING-ITEM"
+        self.validate_as(doc, "Production - MC")
+        self.frappe.db.get_value.assert_not_called()
