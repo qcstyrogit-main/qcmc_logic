@@ -8,6 +8,7 @@ TERMINAL_STATES = {'Rejected', 'Cancelled Before Submission', 'Cancelled'}
 APPROVAL_STATES = {
     'Pending MC Maintenance Head Approval',
     'Pending MC PPIC Supervisor',
+    'Pending MC PPIC Supervisor',
     'Pending PPIC Supervisor', 'Pending QC PM Approval', 'Pending MC PM Approval',
     'Pending Logistics Manager Approval', 'Pending Approval',
     'Pending Machine Shop Supervisor Approval', 'Pending MIS Supervisor Approval',

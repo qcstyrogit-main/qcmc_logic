@@ -480,12 +480,10 @@
   "workflow_state_name": "Pending MC PM Approval"
  },
  {
-  "docstatus": 0,
   "doctype": "Workflow State",
-  "icon": "",
   "name": "Pending MC PPIC Supervisor",
-  "style": "Warning",
-  "workflow_state_name": "Pending MC PPIC Supervisor"
+  "workflow_state_name": "Pending MC PPIC Supervisor",
+  "style": "Warning"
  },
  {
   "docstatus": 0,
@@ -750,5 +748,14 @@
   "name": "Transferred",
   "style": "",
   "workflow_state_name": "Transferred"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Workflow State",
+  "icon": "",
+  "modified": "2026-12-21 11:35:00.194254",
+  "name": "VOS",
+  "style": "",
+  "workflow_state_name": "VOS"
  }
 ]

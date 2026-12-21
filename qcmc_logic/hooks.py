@@ -232,8 +232,16 @@ doc_events = {
         "autoname": "qcmc_logic.customs.machine_shop_job_request.autoname",
         "validate": "qcmc_logic.customs.machine_shop_job_request.validate",
     },
+    "Maintenance Job Activity": {
+        "before_validate": "qcmc_logic.customs.maintenance_job_order.protect_activity",
+        "on_trash": "qcmc_logic.customs.maintenance_job_order.protect_activity",
+    },
     "Maintenance Job Order": {
         "autoname": "qcmc_logic.customs.maintenance_job_order.autoname",
+        "before_validate": "qcmc_logic.customs.maintenance_job_order.before_validate",
+        "on_update": "qcmc_logic.customs.maintenance_job_order.record_transition",
+        "on_update_after_submit": "qcmc_logic.customs.maintenance_job_order.record_transition",
+        "before_cancel": "qcmc_logic.customs.maintenance_job_order.block_cancel",
         "validate": "qcmc_logic.customs.maintenance_job_order.validate",
         "before_update_after_submit": "qcmc_logic.customs.maintenance_job_order.validate",
     },

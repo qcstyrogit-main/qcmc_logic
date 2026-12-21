@@ -141,6 +141,7 @@ qcmc_logic.patches.show_breakdown_class_description
 qcmc_logic.patches.name_breakdown_class_by_description
 qcmc_logic.patches.setup_msjr_user_defaults
 
+
 qcmc_logic.patches.setup_maintenance_job_section_workflows
 qcmc_logic.patches.set_weekly_production_plan_active_status
 qcmc_logic.patches.rename_weekly_manpower_schedule_ns_fields
@@ -219,5 +220,5 @@ qcmc_logic.patches.add_stock_entry_legacy_reference_fields
 qcmc_logic.patches.reorder_stock_entry_legacy_references
 qcmc_logic.patches.setup_bench_legacy_sql
 qcmc_logic.patches.add_collection_receipt_ownership
-
-
+qcmc_logic.patches.revise_maintenance_job_workflow
+qcmc_logic.patches.remove_edsa_motorpool_maintenance_route
