@@ -61,4 +61,11 @@ def get_data(data):
     groups = data.setdefault("transactions", [])
     if not any("Pick List" in group.get("items", []) for group in groups):
         groups.append({"label": "Inventory", "items": ["Pick List"]})
+    data.setdefault("fieldname", "warehouse_transfer")
+    data.setdefault("internal_links", {})["Material Request"] = ["transfer_items", "material_request"]
+    data["non_standard_fieldnames"]["Storage Allocation"] = "warehouse_transfer"
+    data["non_standard_fieldnames"]["Scanner WTS Handover"] = "warehouse_transfer"
+    for doctype in ("Material Request", "Storage Allocation", "Scanner WTS Handover"):
+        if not any(doctype in group.get("items", []) for group in groups):
+            groups.append({"label": "Related Documents", "items": [doctype]})
     return data

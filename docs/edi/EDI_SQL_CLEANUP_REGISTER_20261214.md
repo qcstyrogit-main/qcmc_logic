@@ -1,6 +1,6 @@
 # Installed EDI procedure cleanup register — 2026-12-14
 
-COMPLETED 2026-12-14. Historical retirement allowlist below: all 107 candidate copies removed and independently verified absent; all 44 retained copies present. Old disabled QC staging Agent job removed. Recovery definitions, permissions and job metadata saved in ../edi_archive_20261214/installed_recovery_20261214_152605/. Static and textual reference checks passed; dynamic SQL/external clients cannot be completely ruled out. Other developers excluded. Preserve allocator-dependent staging tables and native tables/triggers/maps.
+COMPLETED 2026-12-14. Historical retirement allowlist below: all 107 candidate copies removed and independently verified absent; all 44 retained copies present. Old disabled QC staging Agent job removed. Recovery definitions, permissions and job metadata saved in /home/qcmc_admin/edi_backups/edi_archive_20261214/installed_recovery_20261214_152605/. Static and textual reference checks passed; dynamic SQL/external clients cannot be completely ruled out. Other developers excluded. Preserve allocator-dependent staging tables and native tables/triggers/maps.
 
 ## Staging/pilot — conditional
 
@@ -48,28 +48,28 @@ COMPLETED 2026-12-14. Historical retirement allowlist below: all 107 candidate c
 
 | Procedure | Databases |
 |---|---|
-| sp_EDI_CreateReceipt_Live | ARIS, ARISMC |
-| sp_EDI_CreditMemo_Live | ARIS, ARISMC |
-| sp_EDI_DebitMemo_Live | ARIS, ARISMC |
-| sp_EDI_DeliveryNote_Live | ARIS, ARISMC |
-| sp_EDI_LiveQueueIntake | ARIS, ARISMC |
-| sp_EDI_LiveRetryReview | ARIS, ARISMC |
-| sp_EDI_PaymentEntryCash_Live | ARIS, ARISMC |
-| sp_EDI_PaymentEntryCheque_Live | ARIS, ARISMC |
-| sp_EDI_PreviewLiveCreditApplication | ARIS, ARISMC |
-| sp_EDI_PreviewLiveQueue | ARIS, ARISMC |
-| sp_EDI_PreviewPaymentReferences | ARIS, ARISMC |
-| sp_EDI_ReconcileLiveDetails | ARIS, ARISMC |
-| sp_EDI_ReconcileLiveWindow | ARIS, ARISMC |
-| sp_EDI_ReserveReceivableNumber | ARIS, ARISMC |
-| sp_EDI_ResolveFGWarehouse | ARIS, ARISMC |
-| sp_EDI_RunLiveQueue | ARIS, ARISMC |
-| sp_EDI_SalesInvoice_Live | ARIS, ARISMC |
-| sp_EDI_SalesOrder_Live | ARIS, ARISMC |
-| sp_EDI_SalesReturn_Live | ARIS, ARISMC |
-| sp_EDI_SyncCreditApplications_Live | ARIS, ARISMC |
-| sp_EDI_SyncORApplications | ARIS, ARISMC |
-| sp_EDI_UpdateCancelledDocument_Live | ARIS, ARISMC |
+| sp_EDI_EG_CreateReceipt_Live | ARIS, ARISMC |
+| sp_EDI_EG_CreditMemo_Live | ARIS, ARISMC |
+| sp_EDI_EG_DebitMemo_Live | ARIS, ARISMC |
+| sp_EDI_EG_DeliveryNote_Live | ARIS, ARISMC |
+| sp_EDI_EG_LiveQueueIntake | ARIS, ARISMC |
+| sp_EDI_EG_LiveRetryReview | ARIS, ARISMC |
+| sp_EDI_EG_PaymentEntryCash_Live | ARIS, ARISMC |
+| sp_EDI_EG_PaymentEntryCheque_Live | ARIS, ARISMC |
+| sp_EDI_EG_PreviewLiveCreditApplication | ARIS, ARISMC |
+| sp_EDI_EG_PreviewLiveQueue | ARIS, ARISMC |
+| sp_EDI_EG_PreviewPaymentReferences | ARIS, ARISMC |
+| sp_EDI_EG_ReconcileLiveDetails | ARIS, ARISMC |
+| sp_EDI_EG_ReconcileLiveWindow | ARIS, ARISMC |
+| sp_EDI_EG_ReserveReceivableNumber | ARIS, ARISMC |
+| sp_EDI_EG_ResolveFGWarehouse | ARIS, ARISMC |
+| sp_EDI_EG_RunLiveQueue | ARIS, ARISMC |
+| sp_EDI_EG_SalesInvoice_Live | ARIS, ARISMC |
+| sp_EDI_EG_SalesOrder_Live | ARIS, ARISMC |
+| sp_EDI_EG_SalesReturn_Live | ARIS, ARISMC |
+| sp_EDI_EG_SyncCreditApplications_Live | ARIS, ARISMC |
+| sp_EDI_EG_SyncORApplications | ARIS, ARISMC |
+| sp_EDI_EG_UpdateCancelledDocument_Live | ARIS, ARISMC |
 
 ## Superseded live batch — conditional
 

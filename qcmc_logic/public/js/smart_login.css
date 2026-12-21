@@ -1,0 +1,182 @@
+body.sl-active{--sl-ink:#152b49;--sl-muted:#64748b;--sl-blue:#173d83;--sl-line:#dbe3ec;background:#edf2f8!important;min-height:100vh!important;height:auto!important;display:flex!important;flex-direction:column!important;justify-content:center!important;font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif!important;color:var(--sl-ink)!important;padding:24px!important;box-sizing:border-box}
+.sl-active #page-login,.sl-active .page-content-wrapper,.sl-active main.container{width:100%!important;max-width:none!important;margin:0!important;padding:0!important;min-height:0!important;height:auto!important}
+.sl-active #page-login{display:flex!important;align-items:center!important;justify-content:center!important;flex:1 0 auto!important}
+.sl-active .custom-login-page{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1.02fr)!important;max-width:1060px!important;width:100%!important;min-height:530px!important;height:auto!important;margin:0 auto!important;padding:0!important;gap:0!important;border-radius:24px!important;overflow:hidden!important;background:white!important;box-shadow:0 22px 75px #142f5c22!important;align-items:stretch!important}
+.sl-active .sl-panel{position:relative;isolation:isolate;overflow:hidden;background:linear-gradient(145deg,#10294e 0%,#153b80 68%,#2255a7 100%);color:white;padding:38px;display:flex;flex-direction:column;justify-content:flex-start;min-height:100%;box-sizing:border-box}
+.sl-panel:before,.sl-panel:after{content:"";position:absolute;z-index:-1;border:1px solid #ffffff26;border-radius:50%;width:440px;height:440px;bottom:-270px;right:-180px;animation:sl-drift 18s ease-in-out infinite alternate}
+.sl-panel:after{width:560px;height:560px;bottom:-320px;right:-220px;animation-delay:-5s}
+@keyframes sl-drift{to{transform:translate(-26px,-18px)}}
+.sl-active .sl-panel .brand-logos{display:flex!important;justify-content:flex-start!important;gap:12px!important;width:auto!important;margin:0 0 18px!important}
+.sl-active .sl-panel .brand-logo{width:56px!important;height:56px!important;object-fit:contain!important;padding:5px;background:#fff;border-radius:12px;box-sizing:border-box}
+.sl-kicker,.sl-eyebrow{font-size:11px!important;font-weight:700!important;letter-spacing:1.8px!important;line-height:1.5!important}
+.sl-panel .sl-kicker{color:#d7e5fc}
+.sl-hero{margin:auto 0;max-width:360px;padding:30px 0}
+.sl-hero .sl-eyebrow{color:#b8d2fc}
+.sl-hero h2{font-size:clamp(34px,4.2vw,53px)!important;font-weight:700!important;line-height:1.08!important;color:white!important;letter-spacing:-1.9px!important;margin:14px 0 20px!important}
+.sl-hero p{font-size:15px!important;line-height:1.7!important;color:#d9e6fa!important;margin:0!important}
+.sl-panel-foot{font-size:11px;color:#c4d7f5;line-height:1.5;border-top:1px solid #ffffff30;padding-top:18px}
+.sl-active .login-right{width:auto!important;max-width:none!important;min-width:0!important;min-height:530px!important;height:auto!important;padding:42px 44px!important;border-radius:0!important;background:#fff!important;box-shadow:none!important;display:flex!important;flex-direction:column!important;justify-content:center!important;align-items:stretch!important;box-sizing:border-box}
+.sl-active .login-right>.brand{display:none!important}
+.sl-intro{margin-bottom:24px}.sl-intro .sl-eyebrow{color:#4169a4;margin:0 0 8px!important}
+.sl-intro .sl-title{font-size:30px!important;line-height:1.2!important;font-weight:700!important;color:var(--sl-ink)!important;letter-spacing:-.8px!important;margin:0 0 8px!important}
+.sl-intro .sl-subtitle{color:var(--sl-muted)!important;font-size:14px!important;line-height:1.5!important;margin:0!important}
+.sl-active #login-form{width:100%!important;max-width:none!important;margin:0!important}
+.sl-active #login-form .form-row{margin:0 0 18px!important;width:100%!important;max-width:none!important}
+.sl-active #login-form label{font-size:13px!important;font-weight:600!important;color:#334155!important}
+.sl-active #usr,.sl-active #pwd{width:100%!important;min-height:50px!important;background:#f8fafc!important;border:1px solid var(--sl-line)!important;border-radius:9px!important;box-shadow:none!important;color:#172b48!important;font-size:14px!important}
+.sl-active #usr:focus,.sl-active #pwd:focus{border-color:#3e70b7!important;outline:2px solid #3e70b744!important;outline-offset:1px}
+.sl-active .form-actions{width:100%!important;margin:16px 0 0!important}
+.sl-active .form-actions button,.sl-active .form-actions input[type=submit]{min-height:44px!important;border-radius:9px!important;background:var(--sl-blue)!important;box-shadow:none!important;font-weight:650!important;transition:background .18s ease!important}
+.sl-active .form-actions button:hover{background:#2457a0!important}
+.sl-active .form-actions .link{color:#355f9d!important;font-size:13px!important}
+.sl-active .sl-remember{display:flex!important;align-items:center!important;gap:9px!important;cursor:pointer;margin:0!important}
+.sl-active .sl-remember input{width:16px!important;height:16px!important;flex:none!important;accent-color:#173d83!important;margin:0!important}
+.sl-note{font-size:11px!important;color:var(--sl-muted)!important;margin:7px 0 0 25px!important;line-height:1.5!important}
+.sl-status{font-size:12px;color:#9a3412}.sl-status:empty{display:none}
+.sl-profile-section h3{font-size:13px!important;color:#334155!important;margin:0 0 12px!important;font-weight:700!important}
+.sl-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;max-height:350px;overflow:auto;padding:3px}
+.sl-card{position:relative;min-width:0}
+.sl-active .sl-choose,.sl-active .sl-add{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;width:100%;min-height:132px;border:1px solid var(--sl-line);border-radius:12px;background:#fff;color:var(--sl-ink);padding:14px 6px 10px;font:inherit;cursor:pointer;transition:transform .18s,border-color .18s,background .18s}
+.sl-active .sl-add{border-style:dashed;color:#42659b;background:#f7faff;font-size:12px;font-weight:650}
+.sl-active .sl-choose:hover,.sl-active .sl-add:hover{transform:translateY(-2px);background:#f4f8fd;border-color:#8babd6}
+.sl-avatar,.sl-add-icon{position:relative;display:grid;place-items:center;width:50px;height:50px;border-radius:50%;background:#e3edfc;color:#254c88;font-size:18px;font-weight:700;overflow:hidden;flex:none}
+.sl-add-icon{font-size:27px;font-weight:400}.sl-avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.sl-card-name,.sl-card-id{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sl-card-name{font-size:12px;font-weight:650}.sl-card-id{font-size:10px;color:var(--sl-muted)}
+.sl-active .sl-remove{position:absolute;right:5px;top:5px;background:#f1f5f9;color:#475569;border:0;border-radius:50%;width:22px;height:22px;font-size:17px;line-height:1;cursor:pointer;padding:0}
+.sl-active .sl-manual,.sl-active .sl-back{border:0;background:transparent;color:#315d98;cursor:pointer;font:inherit;font-size:13px;font-weight:650;text-align:left;padding:12px 0;margin:0}
+.sl-selected{display:flex;align-items:center;gap:12px;padding:11px 14px;border:1px solid var(--sl-line);border-radius:12px;background:#f8fafc;font-weight:650;margin:0 0 18px}
+.sl-active button:focus-visible,.sl-active a:focus-visible,.sl-active input:focus-visible{outline:2px solid #2e69bf!important;outline-offset:3px!important}
+.sl-active [hidden]{display:none!important}
+.sl-active .custom-footer{position:static!important;width:100%!important;margin:20px 0 0!important;padding:0!important;text-align:center!important;color:#64748b!important;font-size:11px!important}
+@media(max-width:780px){body.sl-active{padding:16px!important}.sl-active .custom-login-page{grid-template-columns:1fr!important;min-height:0!important;max-width:490px!important;border-radius:18px!important}.sl-active .sl-panel{min-height:0!important;padding:20px 25px!important}.sl-active .sl-panel .brand-logos{margin:0 0 10px!important}.sl-active .sl-panel .brand-logo{width:40px!important;height:40px!important}.sl-hero,.sl-panel-foot{display:none!important}.sl-active .login-right{min-height:0!important;padding:28px 25px!important}.sl-intro .sl-title{font-size:27px!important}.sl-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(prefers-reduced-motion:reduce){.sl-active *,.sl-panel:before,.sl-panel:after{animation:none!important;transition:none!important}}
+
+/* Smart Login V4: consistent recent-profile cards and explicit device context. */
+.sl-active .sl-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:5px;max-height:365px;align-items:stretch}
+.sl-active .sl-card{display:flex;min-width:0}
+.sl-active .sl-choose,.sl-active .sl-add{min-height:164px;height:100%;gap:9px;padding:20px 12px 16px;border-radius:15px;box-shadow:0 2px 7px #152b4908;transition:transform .18s ease,border-color .18s ease,background .18s ease,box-shadow .18s ease}
+.sl-active .sl-choose:hover,.sl-active .sl-add:hover{transform:translateY(-2px);box-shadow:0 6px 16px #173d8314}
+.sl-active .sl-avatar,.sl-active .sl-add-icon{width:62px;height:62px;font-size:23px}
+.sl-active .sl-add-icon{font-size:30px}
+.sl-active .sl-card-name{font-size:14px;font-weight:700;line-height:1.3;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;text-align:center}
+.sl-active .sl-card-id{font-size:11px;line-height:1.3;max-width:100%;text-align:center}
+.sl-active .sl-add{font-size:14px;background:#f8faff}
+.sl-active .sl-remove{right:8px;top:8px;width:28px;height:28px;background:#eef2f7;border:1px solid #e3e9f1}
+.sl-active .sl-remove:hover{background:#e1e8f2;color:#173d83}
+.sl-active .sl-profile-note{color:#64748b!important;font-size:11px!important;line-height:1.5!important;margin:14px 5px 0!important}
+.sl-active .sl-identity{display:flex!important;flex-direction:column!important;align-items:flex-start;gap:5px;flex:1;min-width:0;overflow-wrap:anywhere;text-align:left}.sl-active .sl-selected-name{display:block;font-size:14px;font-weight:700;line-height:1.4;white-space:normal;overflow-wrap:anywhere}
+.sl-active .sl-selected-id{display:block;font-size:12px;font-weight:400;color:#64748b;line-height:1.4;white-space:normal;overflow-wrap:anywhere}
+.sl-active .sl-choose:focus:not(:focus-visible),.sl-active .sl-add:focus:not(:focus-visible){outline:none!important;box-shadow:none}
+@media(max-width:400px){.sl-active .sl-grid{gap:9px;padding:4px}.sl-active .sl-choose,.sl-active .sl-add{min-height:142px;padding:15px 7px 10px}.sl-active .sl-avatar,.sl-active .sl-add-icon{width:50px;height:50px}.sl-active .sl-card-name,.sl-active .sl-add{font-size:12px}.sl-active .sl-card-id{font-size:10px}}
+@media(prefers-reduced-motion:reduce){.sl-active .sl-choose,.sl-active .sl-add{transition:none!important;transform:none!important}}
+
+/* V7: bounded profile list, search and fixed add-account action. */
+.sl-active .sl-profile-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 10px}
+.sl-active .sl-profile-toolbar h3{margin:0!important}
+.sl-active .sl-profile-count{font-size:11px;font-weight:500;color:#64748b;white-space:nowrap}
+.sl-active .sl-search{display:block;width:100%;box-sizing:border-box;height:40px;padding:0 12px;margin:0 0 10px;border:1px solid var(--sl-line);background:#f8fafc;border-radius:9px;color:var(--sl-ink);font-size:13px}
+.sl-active .sl-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:132px;gap:10px;padding:5px;max-height:284px;max-height:min(284px,38vh);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#cbd5e1 transparent;align-content:start;box-sizing:border-box}
+.sl-active .sl-card{min-width:0;min-height:0}
+.sl-active .sl-choose{min-height:0;height:100%;padding:12px 5px 9px;gap:5px;border-radius:12px;justify-content:flex-start;box-sizing:border-box}
+.sl-active .sl-choose .sl-avatar{width:44px;height:44px;font-size:16px}
+.sl-active .sl-card-name{font-size:12px;line-height:1.25;min-height:30px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;white-space:normal}
+.sl-active .sl-card-id{font-size:10px;line-height:1.2}
+.sl-active .sl-remove{width:24px;height:24px;top:5px;right:5px;font-size:16px}
+.sl-active .sl-add{display:flex;flex-direction:row;align-items:center;justify-content:center;min-height:42px;height:auto;padding:9px 12px;margin:10px 0 0;gap:8px;border-radius:9px;font-size:13px;box-sizing:border-box}
+.sl-active .sl-add .sl-add-icon{width:22px;height:22px;font-size:20px;background:transparent}
+.sl-active button.sl-add{display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:center!important;gap:8px!important;min-height:44px!important;padding:0 12px!important;line-height:20px!important;text-align:center!important}
+.sl-active .sl-add .sl-add-symbol{display:block!important;position:static!important;flex:0 0 16px!important;width:16px!important;height:16px!important;margin:0!important;transform:none!important;overflow:visible!important;align-self:center!important}
+.sl-active .sl-add .sl-add-label{display:block!important;margin:0!important;padding:0!important;line-height:20px!important;align-self:center!important;white-space:nowrap}
+.sl-active .sl-profile-note{margin:10px 0 0!important}
+.sl-active .sl-empty{font-size:13px;color:var(--sl-muted);padding:18px 10px;text-align:center;margin:0}
+@media(max-width:780px){.sl-active .sl-grid{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:132px;max-height:min(284px,38vh)}}
+@media(max-width:400px){.sl-active .sl-grid{gap:8px;padding:4px}.sl-active .sl-choose{min-height:0;padding:10px 4px 8px}.sl-active .sl-card-name{font-size:11px}.sl-active .sl-card-id{font-size:10px}.sl-active .sl-add{min-height:42px}}
+
+/* V9: account recovery mirrors the Smart Login design. */
+.sl-recovery #page-forgot_password,.sl-recovery .page-content-wrapper,.sl-recovery main.container{width:100%!important;max-width:none!important;margin:0!important;padding:0!important;min-height:0!important;height:auto!important}
+.sl-recovery #page-forgot_password{display:flex!important;align-items:center!important;justify-content:center!important;flex:1 0 auto!important}
+.sl-recovery .custom-forgot-page{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1.02fr)!important;max-width:1060px!important;width:100%!important;min-height:530px!important;height:auto!important;margin:0 auto!important;padding:0!important;gap:0!important;border-radius:24px!important;overflow:hidden!important;background:white!important;box-shadow:0 22px 75px #142f5c22!important;align-items:stretch!important}
+.sl-recovery .forgot-right{width:auto!important;max-width:none!important;min-width:0!important;min-height:530px!important;height:auto!important;padding:42px 44px!important;border-radius:0!important;background:#fff!important;box-shadow:none!important;display:flex!important;flex-direction:column!important;justify-content:center!important;align-items:stretch!important;box-sizing:border-box}
+.sl-recovery #reset-form{width:100%!important;max-width:none!important;margin:0!important}
+.sl-recovery #reset-form .form-row{margin:0 0 18px!important;width:100%!important;max-width:none!important}
+.sl-recovery #reset-form label{font-size:13px!important;font-weight:600!important;color:#334155!important}
+.sl-recovery #email{width:100%!important;min-height:50px!important;background:#f8fafc!important;border:1px solid var(--sl-line)!important;border-radius:9px!important;box-shadow:none!important;color:#172b48!important;font-size:14px!important}
+.sl-recovery #email:focus{border-color:#3e70b7!important;outline:2px solid #3e70b744!important;outline-offset:1px}
+.sl-recovery .sl-recovery-note{margin:0 0 14px!important;font-size:12px!important;line-height:1.6!important;color:#64748b!important}
+.sl-recovery #reset-form .form-actions{display:flex!important;flex-direction:column!important;gap:12px!important;width:100%!important}
+.sl-recovery #reset-form .form-actions button{width:100%!important;margin:0!important}
+.sl-recovery #reset-form .form-actions .back-login{background:transparent!important;color:#355f9d!important;border:1px solid #dbe3ec!important;box-shadow:none!important}
+.sl-recovery #reset-form .form-actions .back-login:hover{background:#f4f8fd!important}
+@media(max-width:780px){.sl-recovery .custom-forgot-page{grid-template-columns:1fr!important;min-height:0!important;max-width:490px!important;border-radius:18px!important}.sl-recovery .forgot-right{min-height:0!important;padding:28px 25px!important}}
+
+/* V10: prevent the legacy auth layout from flashing before enhancement.
+   The delayed reveal is a CSS-only fail-open safeguard. */
+@keyframes sl-legacy-reveal{to{visibility:visible}}
+@media(scripting:enabled){
+  html:has(head meta[name="qcmc-smart-login"][content="enabled"]) body[data-path="login"]:not(.sl-active):has(.custom-login-page),
+  html:has(head meta[name="qcmc-smart-login"][content="enabled"]) body[data-path="forgot_password"]:not(.sl-active):has(.custom-forgot-page){
+    background:#edf2f8!important;
+    transition:none!important;
+  }
+  html:has(head meta[name="qcmc-smart-login"][content="enabled"]) body[data-path="login"]:not(.sl-active) #page-login:has(.custom-login-page),
+  html:has(head meta[name="qcmc-smart-login"][content="enabled"]) body[data-path="forgot_password"]:not(.sl-active) #page-forgot_password:has(.custom-forgot-page),
+  html:has(head meta[name="qcmc-smart-login"][content="enabled"]) body[data-path="login"]:not(.sl-active):has(.custom-login-page) .custom-footer,
+  html:has(head meta[name="qcmc-smart-login"][content="enabled"]) body[data-path="forgot_password"]:not(.sl-active):has(.custom-forgot-page) .custom-footer{
+    visibility:hidden;
+    animation:sl-legacy-reveal 0s linear 1000ms forwards;
+  }
+}
+body.sl-active,
+.sl-active #page-login,
+.sl-active #page-forgot_password,
+.sl-active .custom-login-page,
+.sl-active .custom-forgot-page,
+.sl-active .login-right,
+.sl-active .forgot-right{
+  transition:none!important;
+}
+
+/* V11: mobile-first auth layout, normal document scrolling and compact spacing. */
+@media(max-width:780px){
+  html:has(body.sl-active){height:auto!important;min-height:100%!important;overflow-y:auto!important;overflow-x:hidden!important}
+  body.sl-active{position:static!important;inset:auto!important;width:100%!important;height:auto!important;max-height:none!important;min-height:100vh!important;min-height:100dvh!important;overflow:visible!important;display:flex!important;justify-content:flex-start!important;align-items:stretch!important;padding:12px 12px max(12px,env(safe-area-inset-bottom))!important;margin:0!important}
+  .sl-active #page-login,.sl-active #page-forgot_password,.sl-active .page-content-wrapper,.sl-active main.container{position:static!important;inset:auto!important;max-height:none!important;height:auto!important;min-height:0!important;overflow:visible!important;flex-shrink:0!important}
+  .sl-active #page-login,.sl-active #page-forgot_password{align-items:flex-start!important;flex:0 0 auto!important}
+  .sl-active .custom-login-page,.sl-recovery .custom-forgot-page{display:grid!important;grid-template-columns:minmax(0,1fr)!important;grid-template-rows:auto auto!important;width:100%!important;max-width:490px!important;min-height:0!important;max-height:none!important;height:auto!important;margin:0 auto!important;border-radius:16px!important;overflow:hidden!important}
+  .sl-active .sl-panel{min-height:0!important;height:auto!important;display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:flex-start!important;gap:10px!important;padding:13px 18px!important}
+  .sl-active .sl-panel .brand-logos{margin:0!important;gap:7px!important;flex:none!important}
+  .sl-active .sl-panel .brand-logo{width:34px!important;height:34px!important;border-radius:8px!important;padding:3px!important}
+  .sl-active .sl-panel .sl-kicker{font-size:10px!important;line-height:1.35!important;letter-spacing:.9px!important;white-space:normal!important;min-width:0}
+  .sl-active .login-right,.sl-recovery .forgot-right{min-height:0!important;max-height:none!important;height:auto!important;padding:20px!important;justify-content:flex-start!important;overflow:visible!important}
+  .sl-active .sl-intro{margin:0 0 14px!important}
+  .sl-active .sl-intro .sl-eyebrow{font-size:10px!important;margin:0 0 5px!important;letter-spacing:1.2px!important}
+  .sl-active .sl-intro .sl-title{font-size:25px!important;line-height:1.18!important;margin:0 0 5px!important}
+  .sl-active .sl-intro .sl-subtitle{font-size:13px!important;line-height:1.45!important}
+  .sl-active .sl-back{padding:6px 0!important;margin:0 0 8px!important;min-height:32px!important;line-height:20px!important}
+  .sl-active .sl-selected{margin:0 0 14px!important;padding:10px 12px!important;gap:10px!important}
+  .sl-active .sl-selected>.sl-avatar{width:42px!important;height:42px!important;font-size:16px!important}
+  .sl-active .sl-selected .sl-identity{gap:3px!important}
+  .sl-active .sl-selected .sl-selected-name{font-size:13px!important;line-height:1.35!important}
+  .sl-active .sl-selected .sl-selected-id{font-size:11px!important;line-height:1.35!important}
+  .sl-active #login-form,.sl-recovery #reset-form{width:100%!important;max-width:none!important;min-width:0!important}
+  .sl-active #login-form .form-row,.sl-recovery #reset-form .form-row{margin:0 0 12px!important}
+  .sl-active #usr,.sl-active #pwd,.sl-recovery #email{min-height:46px!important;height:46px!important;font-size:16px!important;box-sizing:border-box!important}
+  .sl-active .sl-remember{gap:8px!important;line-height:1.4!important;min-height:24px!important}
+  .sl-active .sl-remember span{font-size:12px!important}
+  .sl-active .sl-note{font-size:11px!important;margin:3px 0 0 24px!important;line-height:1.4!important}
+  .sl-active .form-actions{margin:12px 0 0!important}
+  .sl-active .form-actions button,.sl-active .form-actions input[type=submit]{min-height:44px!important;height:auto!important}
+  .sl-active .form-actions .link{display:block!important;min-height:32px!important;line-height:20px!important;padding:6px 0!important;margin:6px 0 0!important;text-align:center!important}
+  .sl-active .sl-grid{max-height:min(272px,36dvh);grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:124px}
+  .sl-active .sl-profile-note{line-height:1.45!important}
+  .sl-active .custom-footer{position:static!important;inset:auto!important;max-height:none!important;height:auto!important;flex-shrink:0!important;margin:12px auto 0!important;padding:0 6px!important;line-height:1.5!important;font-size:10px!important;overflow-wrap:anywhere!important}
+  .sl-recovery #reset-form .form-actions{gap:8px!important}
+  .sl-recovery .sl-recovery-note{margin:0 0 10px!important}
+}
+@media(max-width:360px){
+  body.sl-active{padding-left:8px!important;padding-right:8px!important}
+  .sl-active .login-right,.sl-recovery .forgot-right{padding:16px!important}
+  .sl-active .sl-panel{padding:12px 16px!important}
+  .sl-active .sl-intro .sl-title{font-size:23px!important}
+}

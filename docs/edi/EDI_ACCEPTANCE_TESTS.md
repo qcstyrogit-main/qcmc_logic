@@ -1,5 +1,5 @@
 # Current acceptance summary — 2026-12-14
-Evidence levels are distinct; historical full logs and harnesses are in ../edi_archive_20261214/ and original-active-docs. No positive native legacy financial posting accepted.
+Evidence levels are distinct; historical full logs and harnesses are in /home/qcmc_admin/edi_backups/edi_archive_20261214/ and original-active-docs. No positive native legacy financial posting accepted.
 
 | Area | Verified evidence |
 |---|---|

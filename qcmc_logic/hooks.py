@@ -8,6 +8,9 @@ app_license = "mit"
 # Apps
 # ------------------
 doc_events = {
+    "Unreconcile Payment": {
+        "before_submit": "qcmc_logic.qcmc_logics.doctype.collection_receipt.collection_receipt.validate_grouped_unreconciliation",
+    },
     "System Settings": {"on_update": "qcmc_logic.customs.cancellation_workflow.ensure_active_workflows"},
     "Reorder Policy": {"validate": "qcmc_logic.dynamic_reorder_policy.validate_policy"},
     "Reorder Schedule Settings": {"validate": "qcmc_logic.dynamic_reorder_schedule.validate"},
@@ -308,9 +311,12 @@ before_request = [
 after_request = [
     "qcmc_logic.overrides.lms_inject.inject_lms_login_redirect",
     "qcmc_logic.overrides.oauth_override.normalize_fac_oauth_challenge",
+    "qcmc_logic.overrides.smart_login.inject_smart_login",
 ]
 
 override_doctype_dashboards = {
+    "Sales Invoice": "qcmc_logic.sales_invoice_dashboard.get_data",
+    "Material Request": "qcmc_logic.material_request_dashboard.get_data",
     "Pick List": "qcmc_logic.pick_list_dashboard.get_data",
     "Delivery Note": "qcmc_logic.delivery_note_dashboard.get_data",
     "Warehouse Transfer": "qcmc_logic.warehouse_transfer_connections.get_data",
@@ -621,6 +627,7 @@ after_migrate = [
 # include js, css files in header of desk.html
 # app_include_css = "/assets/qcmc_logic/css/qcmc_logic.css"
 app_include_js = [
+    "/assets/qcmc_logic/js/smart_login.js?v=12",
     "/assets/qcmc_logic/js/desk_presence.js",
     "/assets/qcmc_logic/js/transaction_cancellation.js?v=3",
     "/assets/qcmc_logic/js/process_card_workbench_cache.js?v=20261110-2",
@@ -647,7 +654,8 @@ app_include_js = [
 
 # include js, css files in header of web template
 # web_include_css = "/assets/qcmc_logic/css/qcmc_logic.css"
-# web_include_js = "/assets/qcmc_logic/js/qcmc_logic.js"
+web_include_js = ["/assets/qcmc_logic/js/smart_login.js?v=12"]
+web_include_css = ["/assets/qcmc_logic/js/smart_login.css?v=12"]
 
 # include custom scss in every website theme (without file extension ".scss")
 # website_theme_scss = "qcmc_logic/public/scss/website"

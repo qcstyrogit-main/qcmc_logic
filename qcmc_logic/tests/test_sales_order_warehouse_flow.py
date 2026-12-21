@@ -3,104 +3,81 @@ from unittest.mock import patch
 
 import frappe
 
-from qcmc_logic.customs.manufacturing_warehouse_access import (
-    sales_order_reference_query,
-)
-from qcmc_logic.customs.sales_order import (
-    _get_so_type_province_requirement,
-    get_so_type_warehouse_query,
-    validate_so_type_warehouses,
-)
+from qcmc_logic.utils import get_provincial_sales_order_supply_items
+
+
+class _SalesOrder:
+    doctype = "Sales Order"
+    name = "SO-TEST-1"
+    customer = "CUSTOMER-1"
+    company = "MC"
+    docstatus = 1
+    status = "To Deliver and Bill"
+
+    def __init__(self, items):
+        self.items = items
+
+    def check_permission(self, _ptype):
+        return None
 
 
 class TestSalesOrderWarehouseFlow(TestCase):
-    def _sales_order(self, so_type, warehouses):
-        return frappe._dict(
-            doctype="Sales Order",
-            custom_so_type=so_type,
-            set_warehouse=warehouses[0] if warehouses else None,
-            items=[frappe._dict(warehouse=value) for value in warehouses[1:]],
-        )
-
-    def test_so_type_normalization(self):
-        self.assertEqual(_get_so_type_province_requirement("LOCAL"), 1)
-        self.assertEqual(_get_so_type_province_requirement("FOB"), 0)
-        self.assertEqual(_get_so_type_province_requirement("FOB Direct"), 0)
-        self.assertEqual(_get_so_type_province_requirement("FOB-DIRECT"), 0)
-        self.assertIsNone(_get_so_type_province_requirement("REGULAR"))
-
-    def test_local_rejects_non_provincial_warehouse(self):
-        doc = self._sales_order("LOCAL", ["FG - MC1"])
-        rows = [frappe._dict(name="FG - MC1", custom_is_province=0)]
-        with patch("qcmc_logic.customs.sales_order.frappe.get_all", return_value=rows):
-            with self.assertRaises(frappe.ValidationError):
-                validate_so_type_warehouses(doc)
-
-    def test_fob_rejects_provincial_item_warehouse(self):
-        doc = self._sales_order("FOB", ["FG - MC1", "FG - La Union - MC"])
-        rows = [
-            frappe._dict(name="FG - MC1", custom_is_province=0),
-            frappe._dict(name="FG - La Union - MC", custom_is_province=1),
-        ]
-        with patch("qcmc_logic.customs.sales_order.frappe.get_all", return_value=rows):
-            with self.assertRaises(frappe.ValidationError):
-                validate_so_type_warehouses(doc)
-
-    def test_warehouse_query_intersects_user_access_and_so_type(self):
-        with (
-            patch(
-                "qcmc_logic.customs.sales_order.get_user_allowed_warehouses",
-                return_value=["FG - MC1", "FG - La Union - MC"],
+    @patch("qcmc_logic.utils.get_user_allowed_warehouses", return_value=["FG - Laguna - MC"])
+    @patch("qcmc_logic.utils._get_warehouse_is_province", return_value=True)
+    @patch("qcmc_logic.utils._get_sales_order_provincial_warehouse", return_value="FG - Laguna - MC")
+    @patch("qcmc_logic.utils.frappe.db.sql", return_value=[(30,)])
+    @patch("qcmc_logic.utils.frappe.get_doc")
+    def test_supply_selector_uses_outstanding_stock_qty_and_excludes_fully_delivered_items(
+        self, get_doc, sql, _branch, _is_province, _allowed,
+    ):
+        so = _SalesOrder([
+            frappe._dict(
+                name="SOI-1", item_code="ITEM-1", item_name="Item 1",
+                qty=10, delivered_qty=2, stock_qty=120,
+                conversion_factor=12, stock_uom="PCS",
             ),
-            patch("qcmc_logic.customs.sales_order.frappe.db.sql", return_value=[]) as sql,
-        ):
-            get_so_type_warehouse_query(
-                "Warehouse",
-                "FG",
-                "name",
-                0,
-                20,
-                {"user": "myra@example.com", "custom_so_type": "LOCAL"},
-            )
-
-        query, values = sql.call_args.args
-        self.assertIn("w.name in %(allowed_warehouses)s", query)
-        self.assertIn("ifnull(w.custom_is_province, 0) = %(province_required)s", query)
-        self.assertEqual(values["province_required"], 1)
-
-    def test_work_order_selector_returns_all_submitted_company_orders(self):
-        with (
-            patch(
-                "qcmc_logic.customs.manufacturing_warehouse_access.frappe.has_permission",
-                side_effect=[True],
+            frappe._dict(
+                name="SOI-2", item_code="ITEM-2", item_name="Item 2",
+                qty=5, delivered_qty=5, stock_qty=5,
+                conversion_factor=1, stock_uom="PCS",
             ),
-            patch(
-                "qcmc_logic.customs.manufacturing_warehouse_access.frappe.db.sql",
-                return_value=[],
-            ) as sql,
-        ):
-            sales_order_reference_query(
-                "Sales Order",
-                "SO-",
-                "name",
-                0,
-                20,
-                {"company": "MC"},
-            )
+        ])
+        get_doc.return_value = so
 
-        query, values = sql.call_args.args
-        self.assertIn("so.docstatus = 1", query)
-        self.assertIn("so.company = %(company)s", query)
-        self.assertNotIn("territory", query.lower())
-        self.assertNotIn("warehouse", query.lower())
-        self.assertEqual(values["company"], "MC")
+        result = get_provincial_sales_order_supply_items(so.name)
 
-    def test_work_order_selector_requires_work_order_permission(self):
-        with patch(
-            "qcmc_logic.customs.manufacturing_warehouse_access.frappe.has_permission",
-            side_effect=[False, False],
-        ):
-            with self.assertRaises(frappe.PermissionError):
-                sales_order_reference_query(
-                    "Sales Order", "", "name", 0, 20, {"company": "MC"}
-                )
+        self.assertEqual(result["target_warehouse"], "FG - Laguna - MC")
+        self.assertEqual(result["items"], [{
+            "sales_order_item": "SOI-1",
+            "item_code": "ITEM-1",
+            "item_name": "Item 1",
+            "uom": "PCS",
+            "stock_qty": 66,
+            "warehouse": "FG - Laguna - MC",
+        }])
+        sql.assert_called_once()
+        self.assertEqual(sql.call_args.args[1], (so.name, "SOI-1"))
+
+    @patch("qcmc_logic.utils.get_user_allowed_warehouses", return_value=[])
+    @patch("qcmc_logic.utils._get_warehouse_is_province", return_value=True)
+    @patch("qcmc_logic.utils._get_sales_order_provincial_warehouse", return_value="FG - Laguna - MC")
+    @patch("qcmc_logic.utils.frappe.get_doc")
+    def test_supply_selector_requires_branch_transaction_warehouse_access(
+        self, get_doc, _branch, _is_province, _allowed,
+    ):
+        so = _SalesOrder([
+            frappe._dict(
+                name="SOI-1", item_code="ITEM-1", item_name="Item 1",
+                qty=1, delivered_qty=0, stock_qty=1,
+                conversion_factor=1, stock_uom="PCS",
+            ),
+        ])
+        get_doc.return_value = so
+
+        original_user = frappe.session.user
+        frappe.session.user = "branch@example.com"
+        try:
+            with self.assertRaises(frappe.ValidationError):
+                get_provincial_sales_order_supply_items(so.name)
+        finally:
+            frappe.session.user = original_user
