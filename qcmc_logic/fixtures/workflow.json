@@ -3356,7 +3356,7 @@
     "workflow_builder_id": null
    },
    {
-    "action": "Activate",
+    "action": "Tag as Active",
     "allow_self_approval": 1,
     "allowed": "Maintenance - SMB",
     "condition": "doc.section.strip().upper() == 'GUYONG - PRODUCTION'",
@@ -3400,7 +3400,7 @@
     "workflow_builder_id": null
    },
    {
-    "action": "Activate",
+    "action": "Tag as Active",
     "allow_self_approval": 1,
     "allowed": "Maintenance - STCLA",
     "condition": "doc.section.strip().upper() == 'STA CLARA - PRODUCTION'",
@@ -3444,7 +3444,7 @@
     "workflow_builder_id": null
    },
    {
-    "action": "Activate",
+    "action": "Tag as Active",
     "allow_self_approval": 1,
     "allowed": "Maintenance - MC",
     "condition": "doc.section.strip().upper() == 'MC - PRODUCTION'",
@@ -3477,7 +3477,7 @@
     "workflow_builder_id": null
    },
    {
-    "action": "Activate",
+    "action": "Tag as Active",
     "allow_self_approval": 1,
     "allowed": "Maintenance - MC",
     "condition": "doc.section.strip().upper() == 'MC - RM'",
@@ -3510,7 +3510,7 @@
     "workflow_builder_id": null
    },
    {
-    "action": "Activate",
+    "action": "Tag as Active",
     "allow_self_approval": 1,
     "allowed": "Maintenance - SMB",
     "condition": "doc.section.strip().upper() == 'GUYONG - RM'",
@@ -3543,7 +3543,7 @@
     "workflow_builder_id": null
    },
    {
-    "action": "Activate",
+    "action": "Tag as Active",
     "allow_self_approval": 1,
     "allowed": "Maintenance - STCLA",
     "condition": "doc.section.strip().upper() == 'STA CLARA - RM'",
@@ -3576,7 +3576,7 @@
     "workflow_builder_id": null
    },
    {
-    "action": "Activate",
+    "action": "Tag as Active",
     "allow_self_approval": 1,
     "allowed": "Maintenance - MC",
     "condition": "doc.section.strip().upper() == 'MC - MOTORPOOL'",
@@ -3609,7 +3609,7 @@
     "workflow_builder_id": null
    },
    {
-    "action": "Activate",
+    "action": "Tag as Active",
     "allow_self_approval": 1,
     "allowed": "Maintenance - SMB",
     "condition": "doc.section.strip().upper() == 'GUYONG - MOTORPOOL'",
@@ -3642,7 +3642,7 @@
     "workflow_builder_id": null
    },
    {
-    "action": "Activate",
+    "action": "Tag as Active",
     "allow_self_approval": 1,
     "allowed": "Maintenance - STCLA",
     "condition": "doc.section.strip().upper() == 'STA CLARA - MOTORPOOL'",
