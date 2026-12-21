@@ -47,6 +47,7 @@ frappe.ui.form.on("Collection Receipt", {
         }
         receipt_instrument_options(frm);
         receipt_underpayment_display(frm);
+        receipt_update_total_received(frm);
         receipt_render_unapplied(frm);
         if (frm.doc.docstatus === 0) {
             receipt_load_invoice_options(frm);
@@ -198,6 +199,12 @@ frappe.ui.form.on("Collection Receipt", {
         }
     }
 });
+function receipt_update_total_received(frm) {
+    const total = (frm.doc.instruments || []).reduce(
+        (sum, row) => sum + flt(row.paid_amount, 2), 0
+    );
+    frm.set_value("total_received", flt(total, 2));
+}
 function receipt_render_unapplied(frm, preview) {
     const wrapper = frm.get_field("total_taxes")?.wrapper;
     if (!wrapper) return;
@@ -612,6 +619,8 @@ frappe.ui.form.on("Collection Receipt Instrument", {
             frappe.model.set_value(cdt, cdn, "instrument_key", row.name);
         }
         receipt_instrument_options(frm);
+        receipt_update_total_received(frm);
+        receipt_render_unapplied(frm);
     },
     async sales_taxes_and_charges_template(frm, cdt, cdn) {
         const row = locals[cdt][cdn];
@@ -705,7 +714,15 @@ frappe.ui.form.on("Collection Receipt Instrument", {
         await frappe.model.set_value(cdt, cdn, "bank", data.bank);
     },
     reference_no(frm) { receipt_instrument_options(frm); },
-    paid_amount(frm) { receipt_instrument_options(frm); receipt_render_unapplied(frm); },
+    paid_amount(frm) {
+        receipt_instrument_options(frm);
+        receipt_update_total_received(frm);
+        receipt_render_unapplied(frm);
+    },
     instrument_key(frm) { receipt_instrument_options(frm); },
-    instruments_remove(frm) { receipt_instrument_options(frm); receipt_render_unapplied(frm); }
+    instruments_remove(frm) {
+        receipt_instrument_options(frm);
+        receipt_update_total_received(frm);
+        receipt_render_unapplied(frm);
+    }
 });

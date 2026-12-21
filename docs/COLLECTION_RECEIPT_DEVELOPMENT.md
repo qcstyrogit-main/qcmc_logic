@@ -115,3 +115,12 @@ Development site erp.qcstyro.local only. Preserve existing five approved Receipt
 2. Verify consolidated invoice taxes and no double counting; check preview for taxes/deductions and stale preview after edits.
 3. Complete user manual CWT receipts and reconciliation; agree treatment of 0.58 rounding difference before final settlement, then verify PE/GL/PLE and invoice balances.
 4. Preserve fixtures; no cleanup/cancellation, new schema, production or EDI work without approval. Development EDI isolation not independently verified. Do not expand acceptance scope without user approval.
+
+## Collection Summary amount refresh verification — 2026-12-21
+
+- Source change in  recalculates parent  from the sum of  on form refresh, instrument row add, paid amount change, and instrument row removal. It also refreshes the existing unapplied summary on amount changes and row removal. No schema or DocType changes.
+- Fresh Playwright load of saved draft  showed stored instrument amount 5000.00, Total Received 5000.00, allocation 3000.00 and unapplied 2000.00. In an unsaved browser edit, changing the amount to 7500.00 and committing with Tab refreshed Total Received to 7500.00 and unapplied to 4500.00. This was a browser-only unsaved edit; server document was independently re-read and remained unchanged at 5000.00. No save or submit occurred.
+- A second fresh browser load confirmed persisted draft remained at 5000.00 / 3000.00 / 2000.00. The attempted blank-row removal check was not completed: a blank row was added in an unsaved browser session, but the available inspection did not expose a row-delete control. Session was closed without saving, preserving the stored draft.
+- Automated JS/Python test tasks were blocked by Bridge policy: local  is not enabled. No attempt was made to change the local opt-in. Full automated suite, row-removal behavior and broader regression remain pending; do not report them as passed.
+- Browser diagnostics report a recurring  page error. It did not prevent the tested amount edit/recalculation, but remains a Bridge/browser diagnostic to investigate separately.
+- No payment entry, GL, PLE, AP, production or EDI operation was performed.
