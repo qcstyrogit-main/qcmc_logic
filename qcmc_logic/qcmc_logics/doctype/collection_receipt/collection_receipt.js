@@ -370,15 +370,15 @@ function receipt_render_settlement_summary(frm, rows, required) {
             r.sales_invoice === invoice.reference_name && r.underpayment_type && flt(r.amount) > 0)
             .reduce((sum, r) => sum + flt(r.amount, 2), 0), 2);
         const missing = flt(due - encoded, 2);
-        for (const amount of [balance, allocation, residual, due, encoded, missing]) append(tr, "td", format_currency(amount, invoice.currency), "text-right");
+        for (const amount of [balance, allocation, residual, due, encoded, missing]) append(tr, "td", format_currency(amount, invoice.currency, 2), "text-right");
         outstanding += balance; applied += allocation; remaining += residual; underpayment += due;
         classified += encoded; unclassified += Math.abs(missing);
     }
     const total = append(body, "tr", null, "font-weight-bold");
     append(total, "td", __("Total"));
-    for (const amount of [outstanding, applied, remaining, underpayment, classified, unclassified]) append(total, "td", format_currency(flt(amount, 2), invoices[0].currency), "text-right");
+    for (const amount of [outstanding, applied, remaining, underpayment, classified, unclassified]) append(total, "td", format_currency(flt(amount, 2), invoices[0].currency, 2), "text-right");
     append(panel, "div", unclassified > 0
-        ? __("Underpayment classification difference: {0}", [format_currency(flt(unclassified, 2), invoices[0].currency)])
+        ? __("Underpayment classification difference: {0}", [format_currency(flt(unclassified, 2), invoices[0].currency, 2)])
         : underpayment > 0 ? __("All required underpayments classified.") : __("No new underpayment classification required."),
         unclassified > 0 ? "text-warning font-weight-bold" : "text-muted");
     append(panel, "div", __("Calculated across all payment instruments. Final amounts are validated by the server before posting."), "text-muted small");

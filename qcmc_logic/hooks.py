@@ -327,6 +327,7 @@ after_request = [
 ]
 
 override_doctype_dashboards = {
+    "Collection Receipt": "qcmc_logic.collection_receipt_dashboard.get_data",
     "Sales Invoice": "qcmc_logic.sales_invoice_dashboard.get_data",
     "Material Request": "qcmc_logic.material_request_dashboard.get_data",
     "Pick List": "qcmc_logic.pick_list_dashboard.get_data",
